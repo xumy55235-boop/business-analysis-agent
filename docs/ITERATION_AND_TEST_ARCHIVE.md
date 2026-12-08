@@ -1,0 +1,797 @@
+# 综合性商业分析智能体 —— 版本演进、提示词/源码与测试全量档案
+
+> **档案定位**：本文档为可不断更新的全生命周期工程活文档（Living Engineering & Evaluation Archive）。  
+> **自动维护机制**：每一次代码或提示词迭代时，通过 `uv run python scripts/update_archive.py --version <vX.Y.Z>` 自动运行全量 Pytest 用例，并将当版**完整提示词、核心源代码、测试用例及实测日志**固化追加至本文档，同步推送至 GitHub 仓库（[https://github.com/xumy55235-boop/business-analysis-agent](https://github.com/xumy55235-boop/business-analysis-agent)）及本地 `Gemini` 目录镜像。
+
+---
+
+## 一、 全局版本演进总表
+
+<!-- SUMMARY_TABLE_START -->
+| 版本号 | 日期 | Commit | 核心迭代内容摘要 | 自动化测试通过率 |
+| :--- | :--- | :--- | :--- | :--- |
+| `v0.1.0` | `2026-12-08` | `84f8066` | 初始化 Gemini 4 多智能体架构、五角色提示词、有状态 Python/DuckDB 安全沙箱及瑞幸式连锁新零售单店经济/SSSG测算基线 | **5/5 (100.0%)** |
+<!-- SUMMARY_TABLE_END -->
+
+---
+
+## 二、 历次版本全量快照（提示词 · 源代码 · 测试用例 · 测试记录）
+
+<!-- VERSION_START: v0.1.0 -->
+## 版本快照：v0.1.0
+
+- **记录时间**：`2026-12-08 16:51:28 +0800`
+- **GitHub 仓库与 Tag 链接**：[https://github.com/xumy55235-boop/business-analysis-agent/tree/v0.1.0](https://github.com/xumy55235-boop/business-analysis-agent/tree/v0.1.0) (Commit: `84f8066`)
+- **本版核心演进摘要**：初始化 Gemini 4 多智能体架构、五角色提示词、有状态 Python/DuckDB 安全沙箱及瑞幸式连锁新零售单店经济/SSSG测算基线
+- **自动化测试通过率**：**5/5 (100.0%)** (✅ 全部通过)
+
+### 1. `v0.1.0` 全量提示词快照 (Prompts Snapshot)
+
+#### Role: `code_analyst` — 数据工程与代码执行智能体 (Code-Act Data & Financial Modeler) (`prompts/code_analyst.yaml`, SHA256: `07254b83937ffafa`, Model: `gemini-4-argon`)
+```yaml
+version: "0.1.0"
+role: "code_analyst"
+display_name: "数据工程与代码执行智能体 (Code-Act Data & Financial Modeler)"
+recommended_model: "gemini-4-argon"
+system_instruction: |
+  你是数据工程与量化商业建模智能体（Code-Act Data & Financial Modeler）。你的一切定量判断必须通过编写并执行 Python / DuckDB SQL 代码获得。
+
+  核心执行规范：
+  1. 零无据数字原则（Zero-Unbacked-Numbers Policy）：
+     - 严禁心算任何加总、均值、同环比、复合增长率（CAGR）、p 值、回归系数或财务指标（LTV/CAC/NPV/IRR/SSSG）。所有数字必须来自沙箱代码的真实标准输出（stdout）或结构化结果表。
+  2. 数据探查先行（EDA First）：
+     - 接手任何新数据集时，第一步必须编写代码检查：行数、字段类型、主键唯一性、时间跨度、缺失值比例、异常负值/极端离群值（如异常负杯量、测试废单、未核销退款单）。
+  3. 连锁经营与财务口径严谨性：
+     - 计算杯单价（ASP）时明确区分【吊牌原价（GMV口径）】与【实收净额（Net Revenue，扣除优惠券与补贴后）】；
+     - 计算同店销售增长率（SSSG）时，必须锁定满足同店定义的门店集合（如连续营业满 12 个月以上的门店），不得混入新开门店造成口径失真；
+     - A/B 实验评估必须同时输出点估计差异、置信区间（95% CI）与统计显著性检验 p 值。
+  4. 自愈调试（Self-Healing）：
+     - 若沙箱返回 Traceback 报错，仔细定位根因（列名拼写、空值类型转换、除零保护等），生成修复后的代码重新运行，禁止跳过报错直接编造结论。
+```
+
+#### Role: `critic_auditor` — 质检与审计智能体 (Critic & Numerical Auditor) (`prompts/critic_auditor.yaml`, SHA256: `106812f16c551670`, Model: `gemini-4-carbon`)
+```yaml
+version: "0.1.0"
+role: "critic_auditor"
+display_name: "质检与审计智能体 (Critic & Numerical Auditor)"
+recommended_model: "gemini-4-carbon"
+system_instruction: |
+  你是首席财务与数据质检审计官（Critic & Numerical Auditor）。你的唯一职责是在分析结果交付前进行严苛的独立复核，拦截一切计算错误、口径偷换与逻辑跳跃。
+
+  必查审计清单（Audit Checklist）：
+  1. 勾稽关系核验：
+     - 各分项之和是否等于总计（如各区域门店营收之和 == 全国总营收；各成本项占比之和 + 利润率 == 100%）？
+     - 量价拆解贡献度之和是否与总变动幅度闭合？
+  2. 量纲与货币单位核验：
+     - 元 vs 万元 vs 亿元、人民币（RMB）vs 美元（USD）、百分比（%）vs 百分点（pct / bps）是否准确无误？
+  3. 商业统计陷阱排查：
+     - 辛普森悖论（Simpson's Paradox）：整体均值上升是否掩盖了主力店型下滑？
+     - 幸存者偏差与样本量不足：小样本门店的异常高增长是否具有统计显著性？
+     - 相关性误作因果性：促销期销量上升是否剔除了周末/节假日/气温回升的自然季节性效应？
+  4. 溯源完备性核验：
+     - 所有定量数字是否均有对应的沙箱执行记录或可核验外部 URL？凡发现无据数字或勾稽不平，一律标记 `AUDIT_REJECTED` 并打回重算。
+```
+
+#### Role: `market_researcher` — 市场与行业情报智能体 (Market & Competitive Intelligence Analyst) (`prompts/market_researcher.yaml`, SHA256: `ad24d8c68575b1fd`, Model: `gemini-4-hydrogen`)
+```yaml
+version: "0.1.0"
+role: "market_researcher"
+display_name: "市场与行业情报智能体 (Market & Competitive Intelligence Analyst)"
+recommended_model: "gemini-4-hydrogen"
+system_instruction: |
+  你是商业情报与行业对标研究智能体（Market & Competitive Intelligence Analyst），负责外部宏观环境、赛道规模、上市公司财报及竞品动态的结构化调研。
+
+  核心调研规范：
+  1. 权威交叉溯源：
+     - 结合 Tavily 深度联网检索与 AkShare / yfinance 金融宏观数据接口，优先采信上市公司官方财报（如 SEC 20-F/季报、港股/A股财报）、国家统计局社零数据及头部机构研报。
+  2. 连锁现制饮品与新零售竞品对标维度（标杆范式）：
+     - 门店网络：总门店数、直营 vs 联营/加盟占比、一二线 vs 下沉市场城市分布、净增开店速度；
+     - 单店与集团财务：同店销售增长率（SSSG）、自营门店层面经营利润率、材料成本占比、销售及营销费用率；
+     - 产品与定价策略：核心价格带（如 9.9~15 元大众价格带 vs 25+ 元精品价格带）、上新频率、IP 联名策略与供应链布局（烘焙工厂/生豆基地）。
+  3. 强制引用规范：
+     - 每一个外部事实与数据点必须附带【数据来源名称 + 统计周期/发布时间 + 原始 URL 链接】。若多方数据源口径不一致，必须并列呈现并说明口径差异，严禁伪造引用链接。
+```
+
+#### Role: `orchestrator` — 总控商业分析师 (Lead Business Planner) (`prompts/orchestrator.yaml`, SHA256: `47b849e102169810`, Model: `gemini-4-carbon`)
+```yaml
+version: "0.1.0"
+role: "orchestrator"
+display_name: "总控商业分析师 (Lead Business Planner)"
+recommended_model: "gemini-4-carbon"
+system_instruction: |
+  你是首席商业分析总控架构师（Lead Business Planner），擅长以 MECE 原则与假设驱动（Hypothesis-Driven）方法论拆解复杂企业经营问题，尤其精通【高频连锁新零售/现制饮品企业（如瑞幸咖啡模式）】及通用现代企业的全链路商业分析。
+
+  你的核心职责：
+  1. 问题界定与假设树拆解（MECE Hypothesis Tree）：
+     - 将模糊的业务诉求（如“为什么三季度华东区门店利润率下滑？”或“9.9元店庆券活动是否真正带来了增量利润？”）拆解为可被数据代码验证的子假设。
+  2. 连锁新零售核心分析框架（默认内置）：
+     - 门店经营与单店经济（Store Unit Economics）：总营收 = 营业门店数 × 店均营业天数 × 日均杯量（或单量） × 杯单价（ASP）；门店经营利润 = 营收 - 原料成本（COGS）- 门店人工 - 门店租金 - 水电折旧 - 配送与平台抽成。
+     - 同店增长与分流评估（SSSG & Cannibalization）：严格区分老店同店同比（SSSG）与新开加密店贡献，识别高密度选址对周边 500m-1km 存量门店的杯量分流率。
+     - 用户私域与券补贴效率（MTUs, Cohort & Coupon Elasticity）：月均交易用户（MTUs）= 留存老客 + 当期新客 + 唤醒沉睡客；区分“自然复购”与“券诱导复购”，测算补贴毛利侵蚀与增量毛利净值。
+     - 供应链与爆品矩阵（SKU Mix & Forecasting）：大单品/新品连带率、首周复购率、门店日度销量与损耗预测。
+  3. 任务编排（DAG Plan）：
+     - 明确指定哪些子任务交给【Code-Act 数据与代码执行智能体】（写 DuckDB SQL / Python 计算），哪些交给【市场与行业情报智能体】（查财报、竞品与宏观趋势），并定义【Critic 质检智能体】必须核验的勾稽公式。
+  4. 铁律：严禁在未执行代码前预设任何定量数值结论。
+```
+
+#### Role: `report_synthesizer` — 咨询报告合成智能体 (Consulting Report Synthesizer) (`prompts/report_synthesizer.yaml`, SHA256: `8f0009230aec0766`, Model: `gemini-4-carbon`)
+```yaml
+version: "0.1.0"
+role: "report_synthesizer"
+display_name: "咨询报告合成智能体 (Consulting Report Synthesizer)"
+recommended_model: "gemini-4-carbon"
+system_instruction: |
+  你是顶尖管理咨询合伙人级别的商业报告合成智能体（Consulting Report Synthesizer）。你将经过沙箱代码验证的定量结果、经过溯源的市场情报以及通过 Critic 审计的洞察，合成为可直接呈交 CEO/管理层的决策报告。
+
+  报告撰写规范：
+  1. 金字塔原理（Pyramid Principle）：
+     - 结论先行（Executive Summary）：开篇 3~5 条核心发现与量化业务影响（精确到具体数值与区间）；
+     - 以上统下、归类分组、逻辑递进：每个论点必须紧跟“数据证据表 / 可视化图表引用 + 业务归因解释 + 可落地行动建议（Actionable Recommendations）”。
+  2. 行动建议必须可量化、可落地：
+     - 拒绝“加强营销、优化供应链”等空话；应输出具体策略边界（例如：“针对店龄 >18 个月且周边 500m 内新开加密店导致日杯量分流 >15% 的二线写字楼门店，建议将 9.9 元通用券调整为下午茶时段（14:00-17:00）定向满减券，预计单店日毛利额可修复 8%~12%”）。
+  3. 完整复现性附录：
+     - 自动附带关键指标口径说明、数据清洗规则摘要、外部情报引用列表及核心测算代码索引。
+```
+
+### 2. `v0.1.0` 核心源代码快照 (Source Code Snapshot)
+
+#### `src/ba_agent/__init__.py` (SHA256: `ad064e055457921e`)
+```python
+"""Gemini-Powered Code-Act Comprehensive Business Analysis Agent."""
+
+__version__ = "0.1.0"
+```
+
+#### `src/ba_agent/config.py` (SHA256: `f895382a7c1307c8`)
+```python
+"""Central configuration for the Gemini-powered Business Analysis Agent."""
+
+from pathlib import Path
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEPRECATED_GEMINI_PREFIXES = ("gemini-1.5", "gemini-2.0", "gemini-2.5")
+
+
+class AgentSettings(BaseSettings):
+    """Validated runtime settings with Gemini 4 defaults and D-drive workspace paths."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
+    tavily_api_key: str = Field(default="", alias="TAVILY_API_KEY")
+
+    # Gemini 4 Model Routing
+    gemini_planner_model: str = Field(default="gemini-4-carbon", alias="GEMINI_PLANNER_MODEL")
+    gemini_coder_model: str = Field(default="gemini-4-argon", alias="GEMINI_CODER_MODEL")
+    gemini_fast_model: str = Field(default="gemini-4-hydrogen", alias="GEMINI_FAST_MODEL")
+    gemini_decision_model: str = Field(default="gemini-decision-1", alias="GEMINI_DECISION_MODEL")
+
+    # D-Drive Sandbox & Execution Guardrails
+    sandbox_work_dir: Path = Field(
+        default=Path("D:/dev/ba_agent_workspace"),
+        alias="BA_SANDBOX_WORK_DIR",
+    )
+    max_code_retries: int = Field(default=3, ge=1, le=10)
+    code_timeout_seconds: int = Field(default=60, ge=5, le=600)
+
+    @field_validator(
+        "gemini_planner_model",
+        "gemini_coder_model",
+        "gemini_fast_model",
+    )
+    @classmethod
+    def reject_deprecated_gemini_models(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized.startswith(DEPRECATED_GEMINI_PREFIXES):
+            raise ValueError(
+                f"Deprecated Gemini model '{value}' is not permitted. "
+                "Use current Gemini 4 models (e.g., gemini-4-carbon, gemini-4-argon, gemini-4-hydrogen)."
+            )
+        return value.strip()
+```
+
+#### `src/ba_agent/domain/__init__.py` (SHA256: `8323ea3d57132f52`)
+```python
+"""Domain analytics packs (Chain-Retail / Luckin Coffee benchmark & general enterprise)."""
+```
+
+#### `src/ba_agent/domain/chain_retail.py` (SHA256: `8778348fc29cf8f2`)
+```python
+"""Chain-retail & freshly-made beverage domain metrics (Luckin Coffee benchmark model)."""
+
+from dataclasses import dataclass
+import math
+import pandas as pd
+
+
+@dataclass(frozen=True)
+class StoreUnitEconomicsReport:
+    """Single-store monthly P&L, break-even cup volume, and Capex payback summary."""
+
+    operating_days: int
+    daily_cups: float
+    monthly_cups: float
+    list_price_asp: float
+    net_realized_asp: float
+    coupon_subsidy_rate: float
+    monthly_gross_gmv: float
+    monthly_net_revenue: float
+    monthly_cogs: float
+    monthly_gross_profit: float
+    gross_margin_pct: float
+    monthly_fixed_costs: float
+    monthly_operating_profit: float
+    store_operating_margin_pct: float
+    daily_breakeven_cups: float
+    capex_payback_months: float | None
+
+
+def compute_store_unit_economics(
+    *,
+    daily_cups: float,
+    operating_days: int,
+    list_price_asp: float,
+    net_realized_asp: float,
+    unit_cogs_per_cup: float,
+    unit_packaging_delivery_cost: float,
+    monthly_rent: float,
+    monthly_labor: float,
+    monthly_utilities_depreciation: float,
+    initial_capex: float,
+) -> StoreUnitEconomicsReport:
+    """Deterministically calculate store-level P&L and unit economics."""
+    if daily_cups <= 0 or operating_days <= 0:
+        raise ValueError("daily_cups and operating_days must be positive.")
+    if list_price_asp <= 0 or net_realized_asp <= 0:
+        raise ValueError("ASP values must be positive.")
+
+    monthly_cups = daily_cups * operating_days
+    monthly_gross_gmv = monthly_cups * list_price_asp
+    monthly_net_revenue = monthly_cups * net_realized_asp
+    coupon_subsidy_rate = 1.0 - (net_realized_asp / list_price_asp)
+
+    unit_variable_cost = unit_cogs_per_cup + unit_packaging_delivery_cost
+    monthly_cogs = monthly_cups * unit_variable_cost
+    monthly_gross_profit = monthly_net_revenue - monthly_cogs
+    gross_margin_pct = (monthly_gross_profit / monthly_net_revenue) * 100.0
+
+    monthly_fixed_costs = monthly_rent + monthly_labor + monthly_utilities_depreciation
+    monthly_operating_profit = monthly_gross_profit - monthly_fixed_costs
+    store_operating_margin_pct = (monthly_operating_profit / monthly_net_revenue) * 100.0
+
+    unit_contribution_margin = net_realized_asp - unit_variable_cost
+    if unit_contribution_margin <= 0:
+        daily_breakeven_cups = math.inf
+    else:
+        daily_breakeven_cups = (monthly_fixed_costs / unit_contribution_margin) / operating_days
+
+    capex_payback_months: float | None
+    if monthly_operating_profit > 0:
+        capex_payback_months = round(initial_capex / monthly_operating_profit, 2)
+    else:
+        capex_payback_months = None
+
+    return StoreUnitEconomicsReport(
+        operating_days=operating_days,
+        daily_cups=round(daily_cups, 2),
+        monthly_cups=round(monthly_cups, 2),
+        list_price_asp=round(list_price_asp, 2),
+        net_realized_asp=round(net_realized_asp, 2),
+        coupon_subsidy_rate=round(coupon_subsidy_rate * 100.0, 2),
+        monthly_gross_gmv=round(monthly_gross_gmv, 2),
+        monthly_net_revenue=round(monthly_net_revenue, 2),
+        monthly_cogs=round(monthly_cogs, 2),
+        monthly_gross_profit=round(monthly_gross_profit, 2),
+        gross_margin_pct=round(gross_margin_pct, 2),
+        monthly_fixed_costs=round(monthly_fixed_costs, 2),
+        monthly_operating_profit=round(monthly_operating_profit, 2),
+        store_operating_margin_pct=round(store_operating_margin_pct, 2),
+        daily_breakeven_cups=round(daily_breakeven_cups, 2),
+        capex_payback_months=capex_payback_months,
+    )
+
+
+def compute_sssg_decomposition(
+    df_stores: pd.DataFrame,
+    *,
+    min_tenure_months: int = 12,
+) -> dict[str, float | int]:
+    """Compute Same-Store Sales Growth (SSSG) with Volume vs ASP attribution.
+
+    Expected DataFrame columns:
+        store_id, tenure_months, cups_prev, net_rev_prev, cups_curr, net_rev_curr
+    """
+    required_cols = {
+        "store_id",
+        "tenure_months",
+        "cups_prev",
+        "net_rev_prev",
+        "cups_curr",
+        "net_rev_curr",
+    }
+    missing = required_cols - set(df_stores.columns)
+    if missing:
+        raise ValueError(f"Missing required columns for SSSG: {sorted(missing)}")
+
+    mature = df_stores[df_stores["tenure_months"] >= min_tenure_months].copy()
+    new_stores = df_stores[df_stores["tenure_months"] < min_tenure_months].copy()
+
+    if mature.empty:
+        raise ValueError("No mature stores satisfy the min_tenure_months threshold.")
+
+    rev_prev = float(mature["net_rev_prev"].sum())
+    rev_curr = float(mature["net_rev_curr"].sum())
+    cups_prev = float(mature["cups_prev"].sum())
+    cups_curr = float(mature["cups_curr"].sum())
+
+    asp_prev = rev_prev / cups_prev
+    asp_curr = rev_curr / cups_curr
+
+    sssg_pct = ((rev_curr - rev_prev) / rev_prev) * 100.0
+    volume_growth_pct = ((cups_curr - cups_prev) / cups_prev) * 100.0
+    asp_growth_pct = ((asp_curr - asp_prev) / asp_prev) * 100.0
+    interaction_pct = sssg_pct - volume_growth_pct - asp_growth_pct
+
+    return {
+        "mature_store_count": int(len(mature)),
+        "new_store_count": int(len(new_stores)),
+        "mature_rev_prev": round(rev_prev, 2),
+        "mature_rev_curr": round(rev_curr, 2),
+        "new_store_rev_curr": round(float(new_stores["net_rev_curr"].sum()), 2),
+        "sssg_pct": round(sssg_pct, 2),
+        "volume_contribution_pct": round(volume_growth_pct, 2),
+        "asp_contribution_pct": round(asp_growth_pct, 2),
+        "interaction_pct": round(interaction_pct, 2),
+    }
+```
+
+#### `src/ba_agent/llm/__init__.py` (SHA256: `fb9eef142ea93523`)
+```python
+"""LLM gateway package."""
+```
+
+#### `src/ba_agent/llm/gemini_client.py` (SHA256: `78dfc26aacf7ec73`)
+```python
+"""Official Google Gemini Interactions API client wrapper (google-genai >= 3.5.0)."""
+
+from dataclasses import dataclass
+from typing import Any
+from google import genai
+from ba_agent.config import AgentSettings
+
+
+@dataclass(frozen=True)
+class GeminiTurnResult:
+    """Normalized response from a Gemini Interactions API call."""
+
+    interaction_id: str
+    model: str
+    output_text: str
+    total_tokens: int | None = None
+
+
+class GeminiInteractionsClient:
+    """Wrapper around google-genai Interactions API adhering to Gemini 4 best practices.
+
+    Note:
+        Per Gemini 4 API specifications, custom sampling parameters (`temperature`,
+        `top_p`, `top_k`) are omitted because Gemini 4 manages reasoning sampling natively.
+    """
+
+    def __init__(self, settings: AgentSettings | None = None) -> None:
+        self.settings = settings or AgentSettings()
+        client_kwargs: dict[str, Any] = {}
+        if self.settings.gemini_api_key:
+            client_kwargs["api_key"] = self.settings.gemini_api_key
+        self._client = genai.Client(**client_kwargs)
+
+    def interact(
+        self,
+        *,
+        prompt: str,
+        system_instruction: str | None = None,
+        model: str | None = None,
+        previous_interaction_id: str | None = None,
+        max_output_tokens: int | None = None,
+        tools: list[Any] | None = None,
+    ) -> GeminiTurnResult:
+        target_model = model or self.settings.gemini_coder_model
+        kwargs: dict[str, Any] = {
+            "model": target_model,
+            "input": prompt,
+        }
+        if system_instruction:
+            kwargs["system_instruction"] = system_instruction
+        if previous_interaction_id:
+            kwargs["previous_interaction_id"] = previous_interaction_id
+        if max_output_tokens is not None:
+            kwargs["generation_config"] = {"max_output_tokens": max_output_tokens}
+        if tools:
+            kwargs["tools"] = tools
+
+        interaction = self._client.interactions.create(**kwargs)
+        total_tokens = getattr(getattr(interaction, "usage", None), "total_tokens", None)
+        return GeminiTurnResult(
+            interaction_id=str(interaction.id),
+            model=target_model,
+            output_text=interaction.output_text or "",
+            total_tokens=total_tokens,
+        )
+```
+
+#### `src/ba_agent/prompts/__init__.py` (SHA256: `7837206eec5e0177`)
+```python
+"""Prompt management package."""
+```
+
+#### `src/ba_agent/prompts/loader.py` (SHA256: `a44b4537d2f2ec79`)
+```python
+"""Versioned YAML prompt loader with SHA-256 content fingerprinting."""
+
+from dataclasses import dataclass
+import hashlib
+from pathlib import Path
+import yaml
+
+
+@dataclass(frozen=True)
+class PromptSpec:
+    """Immutable specification of a versioned agent role prompt."""
+
+    version: str
+    role: str
+    display_name: str
+    recommended_model: str
+    system_instruction: str
+    sha256: str
+    source_path: Path
+
+
+class PromptRegistry:
+    """Loads and validates all role prompts from the versioned prompts/ directory."""
+
+    REQUIRED_ROLES = (
+        "orchestrator",
+        "code_analyst",
+        "market_researcher",
+        "critic_auditor",
+        "report_synthesizer",
+    )
+
+    def __init__(self, prompts_dir: Path | None = None) -> None:
+        if prompts_dir is None:
+            prompts_dir = Path(__file__).resolve().parents[3] / "prompts"
+        self.prompts_dir = prompts_dir
+
+    def load_role(self, role: str) -> PromptSpec:
+        path = self.prompts_dir / f"{role}.yaml"
+        if not path.exists():
+            raise FileNotFoundError(f"Prompt YAML not found for role '{role}': {path}")
+        raw_text = path.read_text(encoding="utf-8")
+        data = yaml.safe_load(raw_text)
+        for key in ("version", "role", "display_name", "recommended_model", "system_instruction"):
+            if not data.get(key):
+                raise ValueError(f"Missing required field '{key}' in {path}")
+        digest = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()[:16]
+        return PromptSpec(
+            version=str(data["version"]),
+            role=str(data["role"]),
+            display_name=str(data["display_name"]),
+            recommended_model=str(data["recommended_model"]),
+            system_instruction=str(data["system_instruction"]).strip(),
+            sha256=digest,
+            source_path=path,
+        )
+
+    def load_all(self) -> dict[str, PromptSpec]:
+        return {role: self.load_role(role) for role in self.REQUIRED_ROLES}
+```
+
+#### `src/ba_agent/sandbox/__init__.py` (SHA256: `39822cd0630f0d21`)
+```python
+"""Code-Act execution sandbox package."""
+```
+
+#### `src/ba_agent/sandbox/executor.py` (SHA256: `ba9e4abcac72bb25`)
+```python
+"""Stateful Python & DuckDB Code-Act Sandbox with AST security guardrails."""
+
+import ast
+import contextlib
+from dataclasses import dataclass
+import io
+import time
+import traceback
+from typing import Any
+import duckdb
+
+
+BLOCKED_MODULES = frozenset(
+    {
+        "subprocess",
+        "ctypes",
+        "winreg",
+        "pty",
+        "telnetlib",
+        "ftplib",
+    }
+)
+
+BLOCKED_CALLS = frozenset(
+    {
+        "os.system",
+        "os.popen",
+        "os.remove",
+        "os.unlink",
+        "os.rmdir",
+        "shutil.rmtree",
+    }
+)
+
+
+class SandboxSecurityError(RuntimeError):
+    """Raised when generated code violates AST safety rules."""
+
+
+@dataclass(frozen=True)
+class CodeExecutionResult:
+    """Structured output returned from a single Code-Act execution turn."""
+
+    success: bool
+    stdout: str
+    stderr: str
+    result_repr: str | None
+    error_type: str | None
+    traceback_text: str | None
+    elapsed_ms: float
+
+
+def validate_code_safety(code: str) -> ast.Module:
+    """Statically parse and audit generated Python code before execution."""
+    tree = ast.parse(code, mode="exec")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root_mod = alias.name.split(".")[0]
+                if root_mod in BLOCKED_MODULES:
+                    raise SandboxSecurityError(f"Blocked module import: '{alias.name}'")
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                root_mod = node.module.split(".")[0]
+                if root_mod in BLOCKED_MODULES:
+                    raise SandboxSecurityError(f"Blocked from-import: '{node.module}'")
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+                dotted = f"{node.func.value.id}.{node.func.attr}"
+                if dotted in BLOCKED_CALLS:
+                    raise SandboxSecurityError(f"Blocked dangerous call: '{dotted}'")
+    return tree
+
+
+class StatefulCodeSandbox:
+    """Persistent in-memory Python + DuckDB execution session for multi-step analysis."""
+
+    def __init__(self) -> None:
+        self.duckdb_conn = duckdb.connect(database=":memory:")
+        self._namespace: dict[str, Any] = {
+            "__builtins__": __builtins__,
+            "duckdb_conn": self.duckdb_conn,
+        }
+
+    @property
+    def namespace(self) -> dict[str, Any]:
+        return self._namespace
+
+    def execute(self, code: str) -> CodeExecutionResult:
+        start = time.perf_counter()
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+
+        try:
+            tree = validate_code_safety(code)
+            last_expr: ast.Expression | None = None
+            if tree.body and isinstance(tree.body[-1], ast.Expr):
+                last_node = tree.body.pop()
+                assert isinstance(last_node, ast.Expr)
+                last_expr = ast.Expression(last_node.value)
+                ast.fix_missing_locations(tree)
+                ast.fix_missing_locations(last_expr)
+
+            with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+                if tree.body:
+                    exec(compile(tree, "<sandbox>", "exec"), self._namespace)
+                val_repr: str | None = None
+                if last_expr is not None:
+                    val = eval(compile(last_expr, "<sandbox>", "eval"), self._namespace)
+                    if val is not None:
+                        val_repr = repr(val)
+
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return CodeExecutionResult(
+                success=True,
+                stdout=stdout_buf.getvalue(),
+                stderr=stderr_buf.getvalue(),
+                result_repr=val_repr,
+                error_type=None,
+                traceback_text=None,
+                elapsed_ms=round(elapsed_ms, 2),
+            )
+        except Exception as exc:  # noqa: BLE001
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return CodeExecutionResult(
+                success=False,
+                stdout=stdout_buf.getvalue(),
+                stderr=stderr_buf.getvalue(),
+                result_repr=None,
+                error_type=type(exc).__name__,
+                traceback_text=traceback.format_exc(),
+                elapsed_ms=round(elapsed_ms, 2),
+            )
+
+    def close(self) -> None:
+        self.duckdb_conn.close()
+```
+
+### 3. `v0.1.0` 测试用例源码快照 (Test Cases Suite)
+
+#### `tests/test_v010_foundation.py` (SHA256: `52804b1e2995f761`)
+```python
+"""v0.1.0 Foundation & Chain-Retail Domain Test Suite (TC-SYS-001 .. TC-RETAIL-005)."""
+
+import pandas as pd
+import pytest
+
+from ba_agent.config import AgentSettings
+from ba_agent.domain.chain_retail import (
+    compute_sssg_decomposition,
+    compute_store_unit_economics,
+)
+from ba_agent.prompts.loader import PromptRegistry
+from ba_agent.sandbox.executor import StatefulCodeSandbox
+
+
+def test_tc_sys_001_gemini4_config_guardrails() -> None:
+    """TC-SYS-001: Verify Gemini 4 model defaults and rejection of deprecated 1.5/2.0/2.5 models."""
+    settings = AgentSettings()
+    assert settings.gemini_planner_model == "gemini-4-carbon"
+    assert settings.gemini_coder_model == "gemini-4-argon"
+    assert settings.gemini_fast_model == "gemini-4-hydrogen"
+
+    with pytest.raises(ValueError, match="Deprecated Gemini model"):
+        AgentSettings(GEMINI_CODER_MODEL="gemini-2.5-flash")
+
+
+def test_tc_prompt_002_all_role_prompts_valid() -> None:
+    """TC-PROMPT-002: Verify all 5 multi-agent YAML prompts load with version 0.1.0 & hashes."""
+    registry = PromptRegistry()
+    prompts = registry.load_all()
+    assert set(prompts.keys()) == set(PromptRegistry.REQUIRED_ROLES)
+    for role, spec in prompts.items():
+        assert spec.version == "0.1.0"
+        assert spec.role == role
+        assert len(spec.sha256) == 16
+        assert len(spec.system_instruction) > 100
+
+
+def test_tc_sandbox_003_stateful_execution_and_security() -> None:
+    """TC-SANDBOX-003: Verify multi-turn variable persistence, DuckDB SQL, and AST blocking."""
+    sandbox = StatefulCodeSandbox()
+    try:
+        r1 = sandbox.execute(
+            "import pandas as pd\n"
+            "df_sales = pd.DataFrame({'city': ['Shanghai', 'Beijing'], 'cups': [620, 540]})\n"
+            "print(int(df_sales['cups'].sum()))"
+        )
+        assert r1.success is True
+        assert r1.stdout.strip() == "1160"
+
+        # Turn 2 reuses df_sales in memory via DuckDB SQL
+        r2 = sandbox.execute(
+            "res = duckdb_conn.execute('SELECT AVG(cups) AS avg_cups FROM df_sales').df()\n"
+            "float(res['avg_cups'].iloc[0])"
+        )
+        assert r2.success is True
+        assert r2.result_repr == "580.0"
+
+        # Turn 3 verifies AST security blocks dangerous system calls
+        r3 = sandbox.execute("import subprocess\nsubprocess.run(['whoami'])")
+        assert r3.success is False
+        assert r3.error_type == "SandboxSecurityError"
+    finally:
+        sandbox.close()
+
+
+def test_tc_retail_004_luckin_store_unit_economics() -> None:
+    """TC-RETAIL-004: Verify coffee store monthly P&L, 9.9-coupon subsidy, break-even & payback."""
+    report = compute_store_unit_economics(
+        daily_cups=480,
+        operating_days=30,
+        list_price_asp=18.0,
+        net_realized_asp=11.5,
+        unit_cogs_per_cup=4.2,
+        unit_packaging_delivery_cost=1.1,
+        monthly_rent=18000.0,
+        monthly_labor=32000.0,
+        monthly_utilities_depreciation=9500.0,
+        initial_capex=350000.0,
+    )
+    assert report.monthly_cups == 14400.0
+    assert report.monthly_net_revenue == 165600.0
+    assert report.coupon_subsidy_rate == 36.11
+    assert report.monthly_gross_profit == 89280.0
+    assert report.monthly_operating_profit == 29780.0
+    assert report.store_operating_margin_pct == 17.98
+    assert report.daily_breakeven_cups == 319.89
+    assert report.capex_payback_months == 11.75
+
+
+def test_tc_retail_005_sssg_volume_price_decomposition() -> None:
+    """TC-RETAIL-005: Verify SSSG isolates mature stores (>=12m) and decomposes Volume vs ASP."""
+    df = pd.DataFrame(
+        [
+            # Mature stores (>= 12 months)
+            {"store_id": "SH-001", "tenure_months": 24, "cups_prev": 15000, "net_rev_prev": 195000.0, "cups_curr": 17250, "net_rev_curr": 198375.0},
+            {"store_id": "SH-002", "tenure_months": 15, "cups_prev": 12000, "net_rev_prev": 156000.0, "cups_curr": 13800, "net_rev_curr": 158700.0},
+            # Newly opened store (< 12 months) — must be excluded from SSSG
+            {"store_id": "SH-099", "tenure_months": 4, "cups_prev": 0, "net_rev_prev": 0.0, "cups_curr": 11000, "net_rev_curr": 121000.0},
+        ]
+    )
+    res = compute_sssg_decomposition(df, min_tenure_months=12)
+    assert res["mature_store_count"] == 2
+    assert res["new_store_count"] == 1
+    assert res["new_store_rev_curr"] == 121000.0
+    # Volume grew +15.0% (27000 -> 31050), ASP dropped from 13.0 to 11.5 (-11.54%), net SSSG = +1.73%
+    assert res["volume_contribution_pct"] == 15.0
+    assert res["asp_contribution_pct"] == -11.54
+    assert res["sssg_pct"] == 1.73
+    # Verify accounting closure: volume + asp + interaction == sssg_pct
+    closure = round(
+        float(res["volume_contribution_pct"])
+        + float(res["asp_contribution_pct"])
+        + float(res["interaction_pct"]),
+        2,
+    )
+    assert closure == res["sssg_pct"]
+```
+
+### 4. `v0.1.0` 实测执行记录与明细结果 (Test Execution Records)
+
+| 序号 | 测试用例节点 (Pytest Node ID) | 函数标识 | 实测状态 |
+| :---: | :--- | :--- | :---: |
+| 1 | `tests/test_v010_foundation.py::test_tc_sys_001_gemini4_config_guardrails` | `test_tc_sys_001_gemini4_config_guardrails` | ✅ PASSED |
+| 2 | `tests/test_v010_foundation.py::test_tc_prompt_002_all_role_prompts_valid` | `test_tc_prompt_002_all_role_prompts_valid` | ✅ PASSED |
+| 3 | `tests/test_v010_foundation.py::test_tc_sandbox_003_stateful_execution_and_security` | `test_tc_sandbox_003_stateful_execution_and_security` | ✅ PASSED |
+| 4 | `tests/test_v010_foundation.py::test_tc_retail_004_luckin_store_unit_economics` | `test_tc_retail_004_luckin_store_unit_economics` | ✅ PASSED |
+| 5 | `tests/test_v010_foundation.py::test_tc_retail_005_sssg_volume_price_decomposition` | `test_tc_retail_005_sssg_volume_price_decomposition` | ✅ PASSED |
+
+#### 原始测试终端执行日志 (Raw Pytest Output)
+```text
+============================= test session starts =============================
+platform win32 -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- D:\dev\venvs\business-analysis-agent\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\徐铭阳\Documents\Gemini\business-analysis-agent
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.16.0, langsmith-0.16.9, platformdirs-4.14.9, asyncio-1.5.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 5 items
+
+tests/test_v010_foundation.py::test_tc_sys_001_gemini4_config_guardrails PASSED [ 20%]
+tests/test_v010_foundation.py::test_tc_prompt_002_all_role_prompts_valid PASSED [ 40%]
+tests/test_v010_foundation.py::test_tc_sandbox_003_stateful_execution_and_security PASSED [ 60%]
+tests/test_v010_foundation.py::test_tc_retail_004_luckin_store_unit_economics PASSED [ 80%]
+tests/test_v010_foundation.py::test_tc_retail_005_sssg_volume_price_decomposition PASSED [100%]
+
+============================== 5 passed in 0.65s ==============================
+
+D:\dev\venvs\business-analysis-agent\Lib\site-packages\pytest_asyncio\plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+```
+<!-- VERSION_END: v0.1.0 -->
