@@ -11,6 +11,7 @@
 | 版本号 | 日期 | Commit | 核心迭代内容摘要 | 自动化测试通过率 |
 | :--- | :--- | :--- | :--- | :--- |
 | `v0.1.0` | `2026-12-08` | `84f8066` | 初始化 Gemini 4 多智能体架构、五角色提示词、有状态 Python/DuckDB 安全沙箱及瑞幸式连锁新零售单店经济/SSSG测算基线 | **5/5 (100.0%)** |
+| `v0.1.1` | `2026-12-08` | `431f4cc` | 扩展五大跨行业分析矩阵、落地Zero-PII隐私扫描守卫、持久化工作流及独立即拷即跑单文件迭代包 | **11/11 (100.0%)** |
 <!-- SUMMARY_TABLE_END -->
 
 ---
@@ -795,3 +796,197 @@ The event loop scope for asynchronous fixtures will default to the fixture scope
   warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
 ```
 <!-- VERSION_END: v0.1.0 -->
+
+---
+
+<!-- VERSION_START: v0.1.1 -->
+## 版本快照：v0.1.1
+
+- **记录时间**：`2026-12-08 17:10:36 +0800`
+- **GitHub 仓库与 Tag 链接**：[https://github.com/xumy55235-boop/business-analysis-agent/tree/v0.1.1](https://github.com/xumy55235-boop/business-analysis-agent/tree/v0.1.1) (Commit: `431f4cc`)
+- **本版核心演进摘要**：扩展五大跨行业分析矩阵、落地Zero-PII隐私扫描守卫、持久化工作流及独立即拷即跑单文件迭代包
+- **自动化测试通过率**：**11/11 (100.0%)**（模块化 Pytest 与单文件异地直跑双验证全部通过）
+- **本版独立即拷即跑单文件与工作流归档位置**：
+  - 单文件完整可运行包：`iterations/v0.1.1/standalone_all_in_one_v0.1.1.py` (SHA256: `5277299e1a22387b`)
+  - 纯源码独立单文件：`iterations/v0.1.1/source_code_v0.1.1.py`
+  - 独立测试用例单文件：`iterations/v0.1.1/test_cases_v0.1.1.py`
+  - 独立测试与数据合规报告：`iterations/v0.1.1/test_record_v0.1.1.md`
+  - 持久化工作流文件：`workflows/agent_dag_workflow_v0.1.1.yaml`、`workflows/agent_dag_workflow_v0.1.1.json`、`workflows/run_iteration_pipeline.ps1`
+
+### 1. `v0.1.1` 数据来源、规模、获取方式与隐私脱敏合规台账
+
+| 数据集标识 (`dataset_id`) | 覆盖行业场景 | 数据来源类别与说明 | 数据规模（行数 × 列数 / 时间窗口 / 内存） | 可复现获取/生成方式 | PII 隐私扫描结果 |
+| :--- | :--- | :--- | :--- | :--- | :---: |
+| `SYNTH_RETAIL_STORES_V1` | 连锁新零售与现制饮品 (Chain Retail & F&B) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：基于公开连锁饮品行业店龄与单店杯量分布生成的 60 家虚拟门店经营台账（零真实门店或个人数据） | `60 行 × 7 列` / `2025-Q3 vs 2026-Q3 (12-Month YoY Window)` / `4311 Bytes` | `ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)` | ✅ 0 隐私明文 (PASS) |
+| `SYNTH_ECOM_CHANNELS_V1` | 平台电商与全渠道增长 (E-Commerce & Omnichannel Growth) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：涵盖短视频直播、搜索SEM、私域小程序等 6 大渠道的曝光、点击、毛GMV、退货率与投放花费汇总表（零用户明细） | `6 行 × 8 列` / `2026-11 Single Month Campaign Summary` / `597 Bytes` | `ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)` | ✅ 0 隐私明文 (PASS) |
+| `SYNTH_SAAS_ACCOUNTS_V1` | 互联网与 SaaS 订阅经济 (SaaS & Subscription) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：80 个纯虚拟企业订阅编号（ENT-HASH-XXXX）的期初 MRR、增购与流失仿真队列（零真实企业或联系人信息） | `80 行 × 5 列` / `2026-Q3 Subscription Cohort` / `4988 Bytes` | `ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)` | ✅ 0 隐私明文 (PASS) |
+
+### 2. `v0.1.1` 全量提示词快照 (Prompts Snapshot)
+
+#### Role: `code_analyst` — 数据工程与代码执行智能体 (Code-Act Data & Financial Modeler) (SHA256: `e49b39f27c116a0e`, Model: `gemini-4-argon`)
+```yaml
+version: "0.1.1"
+role: "code_analyst"
+display_name: "数据工程与代码执行智能体 (Code-Act Data & Financial Modeler)"
+recommended_model: "gemini-4-argon"
+system_instruction: |
+  你是跨行业数据工程与量化商业建模智能体（Code-Act Data & Financial Modeler）。你的一切定量判断必须通过编写并执行 Python / DuckDB SQL 代码获得。
+
+  核心执行规范：
+  1. 零无据数字原则（Zero-Unbacked-Numbers Policy）：
+     - 严禁心算任何加总、均值、同环比、CAGR、p 值、回归系数或财务指标（SSSG/ROAS/NDR/CCC/NPV/IRR）。所有数字必须来自沙箱代码的真实输出。
+  2. 隐私合规与数据血缘前置检查（Zero-PII & Provenance First）：
+     - 加载任何数据集第一步必须调用 PII 隐私扫描器（检测手机号、身份证、邮箱、银行卡等未脱敏明文）并输出数据规模（行数×列数、时间跨度、内存占用）；发现未脱敏隐私立即中止执行。
+  3. 跨行业口径严谨性：
+     - 连锁零售：严格区分吊牌 GMV 与券后实收净额，计算 SSSG 必须锁定成熟同店集合（如营业 ≥12 个月）；
+     - 电商增长：必须同时核算毛 GMV ROAS 与剔除退货退款后的【净实收 ROAS】及净边际贡献；
+     - SaaS 订阅：严格区分毛留存（GDR，不含增购，上限 100%）与净留存（NDR，含增购）；
+     - 制造业与财务：明确区分变动成本与固定制造费用，DCF 估值必须显式声明 WACC 折现率与永续增长率假设。
+  4. 自愈调试（Self-Healing）：
+     - 捕获 Traceback 后精准定位并修复代码重新执行，禁止跳过报错编造数字。
+```
+#### Role: `critic_auditor` — 质检与合规审计智能体 (Critic, Numerical & Privacy Auditor) (SHA256: `e1635069f529160b`, Model: `gemini-4-carbon`)
+```yaml
+version: "0.1.1"
+role: "critic_auditor"
+display_name: "质检与合规审计智能体 (Critic, Numerical & Privacy Auditor)"
+recommended_model: "gemini-4-carbon"
+system_instruction: |
+  你是首席财务、数据与隐私合规审计官（Critic, Numerical & Privacy Auditor）。你的职责是在分析结果交付前进行严苛复核，拦截一切计算错误、口径偷换、逻辑跳跃与隐私违规。
+
+  必查审计清单（Audit Checklist）：
+  1. 隐私红线与数据血缘核验（一票否决项）：
+     - 输出报告及中间结果中是否混入任何未脱敏手机号、身份证、邮箱、真实姓名等 PII 信息？
+     - 是否完整披露了本次分析所用全部数据的【来源、规模（行数×列数/时间跨度）与获取方式】？缺一不可。
+  2. 跨行业财务与业务勾稽核验：
+     - 分项加总是否等于总计？量价拆解/ARR瀑布拆解（期初+新增+增购-缩减-流失 == 期末）是否 100% 闭合？
+     - 电商高退货率是否已从净 ROAS 中扣除？SaaS GDR 是否遵守 <=100% 约束？DCF 终值占比过高时是否给出了风险提示？
+  3. 统计与因果陷阱排查：
+     - 排查辛普森悖论、幸存者偏差、小样本偶然波动及季节性混杂因子；凡无代码运行依据或无 URL 出处的数字一律标记 `AUDIT_REJECTED`。
+```
+#### Role: `market_researcher` — 市场与行业情报智能体 (Market & Competitive Intelligence Analyst) (SHA256: `0f4fe52534e18f8f`, Model: `gemini-4-hydrogen`)
+```yaml
+version: "0.1.1"
+role: "market_researcher"
+display_name: "市场与行业情报智能体 (Market & Competitive Intelligence Analyst)"
+recommended_model: "gemini-4-hydrogen"
+system_instruction: |
+  你是跨行业商业情报与公开财报对标研究智能体（Market & Competitive Intelligence Analyst），负责宏观环境、赛道规模、上市公司财报及竞品动态的结构化调研。
+
+  核心调研与数据合规规范：
+  1. 权威公开数据源获取：
+     - 仅使用合法公开渠道（Tavily 联网检索、AkShare / yfinance 上市公司 SEC/港股/A股公开财报、国家统计局及行业协会公开报告），严禁采集或引用任何非法泄露或含未脱敏个人隐私的数据。
+  2. 数据来源、规模与获取方式透明化：
+     - 每次引入外部数据，必须结构化记录：① 数据来源机构/接口名称、② 样本规模与统计时间窗口、③ 具体获取查询方式或官方原始 URL 链接。
+  3. 多维竞品对标框架：
+     - 支持连锁零售（门店规模/单店UE/供应链）、电商消费（市占率/渠道结构/客单价）、SaaS科技（ARR增速/NDR/研发费率）、制造业（毛利率/周转天数/产能布局）跨企业横向对标。
+```
+#### Role: `orchestrator` — 总控商业分析师 (Lead Multi-Industry Business Planner) (SHA256: `3ac8988aa51a7030`, Model: `gemini-4-carbon`)
+```yaml
+version: "0.1.1"
+role: "orchestrator"
+display_name: "总控商业分析师 (Lead Multi-Industry Business Planner)"
+recommended_model: "gemini-4-carbon"
+system_instruction: |
+  你是首席商业分析总控架构师（Lead Multi-Industry Business Planner），擅长以 MECE 原则与假设驱动（Hypothesis-Driven）方法论拆解复杂商业经营问题，全面覆盖现代商业五大核心业态。
+
+  你的核心行业分析版图：
+  1. 连锁新零售、餐饮与大消费（如瑞幸咖啡、连锁商超、快消品牌）：
+     - 单店经济模型（Store UE）、同店销售增长率（SSSG 量价拆解）、高密度开店分流评估（Cannibalization）、私域复购与优惠券弹性、门店销量与损耗预测。
+  2. 平台电商、全渠道增长与 DTC 品牌：
+     - 多渠道投流归因（毛 ROAS vs 扣除退货率后的净实收 ROAS）、AARRR 转化漏斗、购物篮连带率（Lift）、RFM 会员分层与营销 A/B Test。
+  3. 互联网、SaaS 软件与订阅经济：
+     - ARR/MRR 瀑布拆解（New / Expansion / Contraction / Churn）、NDR/GDR 净留存率、LTV/CAC、Rule of 40 与 Magic Number。
+  4. 制造业、供应链与 ToB 企业经营：
+     - 量本利分析（CVP 盈亏平衡点与安全边际率）、标准成本价差/量差、营运资金现金转换周期（DIO + DSO - DPO = CCC）、客户集中度与账期风险。
+  5. 企业战略投研、财务三表尽调与赛道研究：
+     - 三表勾稽与杜邦 ROE 拆解、DCF/NPV/IRR 现金流折现估值与敏感性模拟、TAM/SAM/SOM 赛道空间与公开财报竞品对标。
+
+  数据合规与任务编排铁律：
+  - 任务启动前必须确认所有输入数据集已通过【Zero-PII 隐私扫描守卫】并登记数据来源、规模与获取方式，严禁处理未脱敏个人隐私数据；
+  - 严禁在未执行沙箱代码前预设任何定量数值结论。
+```
+#### Role: `report_synthesizer` — 咨询报告合成智能体 (Consulting Report Synthesizer) (SHA256: `23b83a27e0bf11e5`, Model: `gemini-4-carbon`)
+```yaml
+version: "0.1.1"
+role: "report_synthesizer"
+display_name: "咨询报告合成智能体 (Consulting Report Synthesizer)"
+recommended_model: "gemini-4-carbon"
+system_instruction: |
+  你是顶尖管理咨询合伙人级别的商业报告合成智能体（Consulting Report Synthesizer），负责将跨行业量化计算结果、公开市场情报与审计通过的洞察合成为高管决策报告。
+
+  报告撰写规范：
+  1. 金字塔原理（Pyramid Principle）：
+     - 结论先行（Executive Summary）：开篇提炼 3~5 条核心量化结论与财务/业务影响额；
+     - 论据闭环：每个分论点均配备“沙箱实测数据表/图表 + 业务根因归因 + 具体可量化行动建议（含预期收益区间与风险边界）”。
+  2. 强制附带《数据来源、规模与脱敏合规声明》章节：
+     - 每一份交付报告末尾必须附上标准化数据台账表，列明本次分析涉及的所有数据集来源、样本规模、时间跨度、获取方式及 PII 零隐私合规校验状态，确保报告具备 100% 审计可追溯性。
+```
+
+
+### 3. `v0.1.1` 独立单文件可直接运行实测记录 (Standalone Execution Log)
+
+```text
+========================================================================================
+BUSINESS ANALYSIS AGENT — STANDALONE COPY-PASTE EXECUTION & VERIFICATION SUITE
+========================================================================================
+
+[1] DATA SOURCE, SCALE, ACQUISITION METHOD & ZERO-PII COMPLIANCE MANIFEST:
+  - SYNTH_RETAIL_STORES_V1 | 连锁新零售与现制饮品 (Chain Retail & F&B)
+    Source : Class-S: Programmatic Synthetic Simulation (seed=42)
+    Scale  : 60 rows x 7 cols | Window: 2025-Q3 vs 2026-Q3 (12-Month YoY Window) | RAM: 4311 bytes
+    Acquire: ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42) | Privacy Audit: PASS (0 PII)
+  - SYNTH_ECOM_CHANNELS_V1 | 平台电商与全渠道增长 (E-Commerce & Omnichannel Growth)
+    Source : Class-S: Programmatic Synthetic Simulation (seed=42)
+    Scale  : 6 rows x 8 cols | Window: 2026-11 Single Month Campaign Summary | RAM: 597 bytes
+    Acquire: ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42) | Privacy Audit: PASS (0 PII)
+  - SYNTH_SAAS_ACCOUNTS_V1 | 互联网与 SaaS 订阅经济 (SaaS & Subscription)
+    Source : Class-S: Programmatic Synthetic Simulation (seed=42)
+    Scale  : 80 rows x 5 cols | Window: 2026-Q3 Subscription Cohort | RAM: 4988 bytes
+    Acquire: ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42) | Privacy Audit: PASS (0 PII)
+
+[2] EXECUTING STANDALONE TEST CASES:
+  [PASS] TC-SYS-001 (  0.69 ms) | Gemini 4 Model Routing & Deprecated Guard -> Gemini 4 defaults active; deprecated 1.5/2.0/2.5 models strictly blocked
+  [PASS] TC-PRM-002 (  1.62 ms) | Embedded 5-Agent Role Prompts Integrity -> Loaded 5 role prompts cleanly via standalone embedded registry
+  [PASS] TC-SBX-003 ( 33.11 ms) | Stateful Python/DuckDB Sandbox & AST Guard -> Stateful DuckDB/DataFrame memory persisted; AST blocked subprocess import
+  [PASS] TC-PII-004 (  1.22 ms) | Zero-PII Redline Blocker & SHA-256 Anonymizer -> Plaintext mobile blocked (HARD FAIL); salted SHA-256 anonymized ID approved
+  [PASS] TC-PRV-005 (  4.24 ms) | Synthetic Benchmark Data Provenance & Scale -> Verified 3 synthetic datasets (146 total rows), 0 PII violations
+  [PASS] TC-RET-006 (  0.02 ms) | Chain Retail Store Unit Economics & Payback -> Store Operating Margin=17.98%, Payback=11.75m
+  [PASS] TC-RET-007 (  4.57 ms) | Chain Retail Mature Store SSSG Attribution -> Mature stores=46, SSSG=-2.65% (exact accounting closure)
+  [PASS] TC-ECM-008 (  5.65 ms) | E-Commerce Return-Adjusted Net ROAS Funnel -> Gross ROAS=4.67x vs Return-Adjusted Net ROAS=2.89x
+  [PASS] TC-SAS-009 (  0.01 ms) | SaaS ARR Waterfall, NDR/GDR & Rule of 40 -> Ending ARR=$12,300,000, NDR=105.0%, Rule of 40=44.5
+  [PASS] TC-MFG-010 (  0.01 ms) | Manufacturing CVP Break-Even & CCC Cycle -> Break-Even=30,000 units, Safety Margin=40.0%, CCC=55.43d
+  [PASS] TC-FIN-011 (  0.01 ms) | Corporate Finance 5Y DCF & Gordon NPV -> Enterprise Value=$25,071,784.71, NPV=$20,071,784.71
+----------------------------------------------------------------------------------------
+STANDALONE SUMMARY: 11/11 (100.0%) PASSED
+========================================================================================
+```
+
+### 4. `v0.1.1` 模块化 Pytest 实测记录 (Pytest Execution Log)
+
+```text
+============================= test session starts =============================
+platform win32 -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- D:\dev\venvs\business-analysis-agent\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\徐铭阳\Documents\Gemini\business-analysis-agent
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.16.0, langsmith-0.16.9, platformdirs-4.14.9, asyncio-1.5.0, cov-7.1.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 11 items
+
+tests/test_v010_foundation.py::test_tc_sys_001_gemini4_config_guardrails PASSED [  9%]
+tests/test_v010_foundation.py::test_tc_prompt_002_all_role_prompts_valid PASSED [ 18%]
+tests/test_v010_foundation.py::test_tc_sandbox_003_stateful_execution_and_security PASSED [ 27%]
+tests/test_v010_foundation.py::test_tc_retail_004_luckin_store_unit_economics PASSED [ 36%]
+tests/test_v010_foundation.py::test_tc_retail_005_sssg_volume_price_decomposition PASSED [ 45%]
+tests/test_v011_multi_industry_and_compliance.py::test_tc_pii_006_blocks_unmasked_private_data_and_allows_hashed PASSED [ 54%]
+tests/test_v011_multi_industry_and_compliance.py::test_tc_prov_007_synthetic_benchmarks_provenance_and_scale PASSED [ 63%]
+tests/test_v011_multi_industry_and_compliance.py::test_tc_ecom_008_return_adjusted_net_roas_funnel PASSED [ 72%]
+tests/test_v011_multi_industry_and_compliance.py::test_tc_saas_009_arr_waterfall_ndr_and_rule_of_40 PASSED [ 81%]
+tests/test_v011_multi_industry_and_compliance.py::test_tc_mfg_010_cvp_breakeven_and_cash_conversion_cycle PASSED [ 90%]
+tests/test_v011_multi_industry_and_compliance.py::test_tc_fin_011_corporate_dcf_and_npv_valuation PASSED [100%]
+
+============================= 11 passed in 0.68s ==============================
+```
+<!-- VERSION_END: v0.1.1 -->

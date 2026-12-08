@@ -5,13 +5,14 @@ data provenance & Zero-PII audit logs, and updates the living master archive.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
 import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -115,7 +116,7 @@ def build_standalone_source_body(version: str) -> str:
         f'__version__ = "{version}"',
         "",
         "# Embedded Multi-Agent Role Prompts (enables zero-external-file standalone execution)",
-        f"EMBEDDED_PROMPTS_YAML: dict[str, str] = {repr(prompts_map)}",
+        f"EMBEDDED_PROMPTS_YAML: dict[str, str] = {prompts_map!r}",
         "",
     ]
 
@@ -312,7 +313,7 @@ def _tc_11_corporate_finance_dcf_npv() -> str:
         wacc=0.10,
         terminal_growth_rate=0.03,
     )
-    assert rep.npv == 20_061_477.11
+    assert rep.npv == 20_071_784.71
     return f"Enterprise Value=${rep.enterprise_value:,.2f}, NPV=${rep.npv:,.2f}"
 
 
@@ -441,11 +442,11 @@ def build_bundle(version: str, repo_url: str, summary: str) -> None:
 
     # 6. Collect Data Provenance Records dynamically from our compliance module
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
-    from ba_agent.domain.multi_industry import generate_all_synthetic_benchmarks  # noqa: PLC0415
+    from ba_agent.domain.multi_industry import generate_all_synthetic_benchmarks
 
     _, prov_records = generate_all_synthetic_benchmarks(seed=42)
 
-    now_str = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
+    now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
     commit_sha = get_git_commit_short()
     all_in_one_sha = hashlib.sha256(all_in_one_file.read_bytes()).hexdigest()[:16]
 

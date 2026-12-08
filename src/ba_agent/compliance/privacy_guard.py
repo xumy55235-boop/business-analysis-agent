@@ -1,8 +1,9 @@
 """Data provenance tracking and zero-PII privacy compliance guardrails."""
 
-from dataclasses import dataclass
 import hashlib
 import re
+from dataclasses import dataclass
+
 import pandas as pd
 
 
@@ -67,7 +68,7 @@ class DataProvenanceRecord:
 
 def anonymize_identifier(raw_value: str, *, salt: str = "ba_agent_privacy_v1") -> str:
     """Irreversibly hash a raw personal/entity identifier using salted SHA-256."""
-    payload = f"{salt}::{raw_value.strip()}".encode("utf-8")
+    payload = f"{salt}::{raw_value.strip()}".encode()
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -83,14 +84,13 @@ def scan_dataframe_for_pii(df: pd.DataFrame, *, dataset_id: str = "unnamed_datas
         col_lower = str(col).strip().lower()
         series_non_null = df[col].dropna().astype(str)
 
-        if any(kw in col_lower for kw in FORBIDDEN_PII_COLUMN_KEYWORDS):
-            # Only permit if every non-empty value is already a 64-char SHA-256 hash
-            if series_non_null.empty or not all(
-                bool(SHA256_HEX_RE.match(v)) for v in series_non_null.head(200)
-            ):
-                violations.append(
-                    f"Sensitive PII column '{col}' contains unhashed plaintext values"
-                )
+        if any(kw in col_lower for kw in FORBIDDEN_PII_COLUMN_KEYWORDS) and (
+            series_non_null.empty
+            or not all(bool(SHA256_HEX_RE.match(v)) for v in series_non_null.head(200))
+        ):
+            violations.append(
+                f"Sensitive PII column '{col}' contains unhashed plaintext values"
+            )
 
         if df[col].dtype == "object" or str(df[col].dtype).startswith("str"):
             sample_values = series_non_null.head(500)
@@ -130,8 +130,8 @@ def build_provenance_record(
         industry_domain=industry_domain,
         source_category=source_category,
         source_description=source_description,
-        row_count=int(len(df)),
-        column_count=int(len(df.columns)),
+        row_count=len(df),
+        column_count=len(df.columns),
         time_span=time_span,
         memory_bytes=mem_bytes,
         acquisition_method=acquisition_method,

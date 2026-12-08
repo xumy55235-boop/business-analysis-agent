@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass
 from typing import Any
+
 from google import genai
+
 from ba_agent.config import AgentSettings
 
 

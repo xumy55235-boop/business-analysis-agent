@@ -114,7 +114,7 @@ def test_tc_fin_011_corporate_dcf_and_npv_valuation() -> None:
         wacc=0.10,
         terminal_growth_rate=0.03,
     )
-    assert report.pv_explicit_fcfs == 5_875_004.76
+    assert report.pv_explicit_fcfs == 5_885_315.83
     assert report.terminal_value_undiscounted == 30_900_000.0
-    assert report.enterprise_value == 25_061_477.11
-    assert report.npv == 20_061_477.11
+    assert report.enterprise_value == 25_071_784.71
+    assert report.npv == 20_071_784.71

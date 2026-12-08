@@ -1,8 +1,9 @@
 """Versioned YAML prompt loader with SHA-256 content fingerprinting."""
 
-from dataclasses import dataclass
 import hashlib
+from dataclasses import dataclass
 from pathlib import Path
+
 import yaml
 
 

@@ -1,0 +1,100 @@
+workflow_id: "multi_industry_code_act_ba_workflow"
+version: "0.1.1"
+description: "Gemini 4 Multi-Agent Code-Act Business Analysis Workflow with Mandatory Zero-PII Gate & Five-Industry Routing"
+primary_sdk: "google-genai>=3.5.0 (Interactions API)"
+
+compliance_policy:
+  zero_pii_redline: true
+  block_on_plaintext_pii:
+    - "CN_MOBILE_PHONE"
+    - "CN_RESIDENT_ID_18"
+    - "EMAIL_ADDRESS"
+    - "BANK_CARD_NUMBER"
+    - "SENSITIVE_COLUMN_NAMES"
+  mandatory_provenance_fields:
+    - "dataset_id"
+    - "industry_domain"
+    - "source_category"
+    - "row_count"
+    - "column_count"
+    - "time_span"
+    - "memory_bytes"
+    - "acquisition_method"
+    - "pii_scan_passed"
+
+supported_industry_packs:
+  - id: "chain_retail_fb"
+    name: "连锁新零售、餐饮与大消费"
+    operators: ["compute_store_unit_economics", "compute_sssg_decomposition"]
+  - id: "ecommerce_growth"
+    name: "平台电商、全渠道增长与 DTC"
+    operators: ["compute_ecommerce_channel_metrics"]
+  - id: "saas_subscription"
+    name: "互联网、SaaS 软件与订阅经济"
+    operators: ["compute_saas_arr_metrics"]
+  - id: "manufacturing_supply_chain"
+    name: "制造业、供应链与 ToB 企业经营"
+    operators: ["compute_manufacturing_cvp_and_ccc"]
+  - id: "corporate_finance_strategy"
+    name: "企业战略投研、财务三表尽调与估值"
+    operators: ["compute_dcf_valuation"]
+
+nodes:
+  - id: "privacy_and_provenance_gate"
+    type: "deterministic_guard"
+    entrypoint: "ba_agent.compliance.privacy_guard.build_provenance_record"
+    on_failure: "HARD_ABORT"
+
+  - id: "orchestrator"
+    type: "llm_agent"
+    model: "gemini-4-carbon"
+    prompt_file: "prompts/orchestrator.yaml"
+    outputs: ["industry_classification", "mece_hypothesis_tree", "dag_task_list"]
+
+  - id: "code_analyst"
+    type: "code_act_agent"
+    model: "gemini-4-argon"
+    prompt_file: "prompts/code_analyst.yaml"
+    sandbox: "ba_agent.sandbox.executor.StatefulCodeSandbox"
+    max_self_healing_retries: 3
+
+  - id: "market_researcher"
+    type: "research_agent"
+    model: "gemini-4-hydrogen"
+    prompt_file: "prompts/market_researcher.yaml"
+    tools: ["tavily_search", "tavily_extract", "akshare_public_financials", "yfinance_public_filings"]
+
+  - id: "critic_auditor"
+    type: "audit_agent"
+    model: "gemini-4-carbon"
+    decision_calibration_model: "gemini-decision-1"
+    prompt_file: "prompts/critic_auditor.yaml"
+    outputs: ["audit_verdict", "reconciliation_checks", "privacy_signoff"]
+
+  - id: "report_synthesizer"
+    type: "synthesis_agent"
+    model: "gemini-4-carbon"
+    prompt_file: "prompts/report_synthesizer.yaml"
+    deliverables: ["markdown_report", "html_dashboard", "excel_model", "provenance_manifest"]
+
+edges:
+  - from: "START"
+    to: "privacy_and_provenance_gate"
+  - from: "privacy_and_provenance_gate"
+    condition: "pii_scan_passed == true"
+    to: "orchestrator"
+  - from: "orchestrator"
+    to: ["code_analyst", "market_researcher"]
+  - from: "code_analyst"
+    condition: "sandbox_execution_error and retry_count < 3"
+    to: "code_analyst"
+  - from: ["code_analyst", "market_researcher"]
+    to: "critic_auditor"
+  - from: "critic_auditor"
+    condition: "audit_verdict == 'AUDIT_REJECTED'"
+    to: "orchestrator"
+  - from: "critic_auditor"
+    condition: "audit_verdict == 'AUDIT_PASSED'"
+    to: "report_synthesizer"
+  - from: "report_synthesizer"
+    to: "END"

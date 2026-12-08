@@ -1,7 +1,8 @@
 """Chain-retail & freshly-made beverage domain metrics (Luckin Coffee benchmark model)."""
 
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
+
 import pandas as pd
 
 
@@ -131,16 +132,20 @@ def compute_sssg_decomposition(
     sssg_pct = ((rev_curr - rev_prev) / rev_prev) * 100.0
     volume_growth_pct = ((cups_curr - cups_prev) / cups_prev) * 100.0
     asp_growth_pct = ((asp_curr - asp_prev) / asp_prev) * 100.0
-    interaction_pct = sssg_pct - volume_growth_pct - asp_growth_pct
+
+    sssg_r = round(sssg_pct, 2)
+    vol_r = round(volume_growth_pct, 2)
+    asp_r = round(asp_growth_pct, 2)
+    interaction_r = round(sssg_r - vol_r - asp_r, 2)
 
     return {
-        "mature_store_count": int(len(mature)),
-        "new_store_count": int(len(new_stores)),
+        "mature_store_count": len(mature),
+        "new_store_count": len(new_stores),
         "mature_rev_prev": round(rev_prev, 2),
         "mature_rev_curr": round(rev_curr, 2),
         "new_store_rev_curr": round(float(new_stores["net_rev_curr"].sum()), 2),
-        "sssg_pct": round(sssg_pct, 2),
-        "volume_contribution_pct": round(volume_growth_pct, 2),
-        "asp_contribution_pct": round(asp_growth_pct, 2),
-        "interaction_pct": round(interaction_pct, 2),
+        "sssg_pct": sssg_r,
+        "volume_contribution_pct": vol_r,
+        "asp_contribution_pct": asp_r,
+        "interaction_pct": interaction_r,
     }

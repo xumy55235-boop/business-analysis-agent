@@ -2,13 +2,13 @@
 
 import ast
 import contextlib
-from dataclasses import dataclass
 import io
 import time
 import traceback
+from dataclasses import dataclass
 from typing import Any
-import duckdb
 
+import duckdb
 
 BLOCKED_MODULES = frozenset(
     {
@@ -64,11 +64,14 @@ def validate_code_safety(code: str) -> ast.Module:
                 root_mod = node.module.split(".")[0]
                 if root_mod in BLOCKED_MODULES:
                     raise SandboxSecurityError(f"Blocked from-import: '{node.module}'")
-        elif isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
-                dotted = f"{node.func.value.id}.{node.func.attr}"
-                if dotted in BLOCKED_CALLS:
-                    raise SandboxSecurityError(f"Blocked dangerous call: '{dotted}'")
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+        ):
+            dotted = f"{node.func.value.id}.{node.func.attr}"
+            if dotted in BLOCKED_CALLS:
+                raise SandboxSecurityError(f"Blocked dangerous call: '{dotted}'")
     return tree
 
 
@@ -103,7 +106,7 @@ class StatefulCodeSandbox:
 
             with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
                 if tree.body:
-                    exec(compile(tree, "<sandbox>", "exec"), self._namespace)
+                    exec(compile(tree, "<sandbox>", "exec"), self._namespace)  # noqa: S102
                 val_repr: str | None = None
                 if last_expr is not None:
                     val = eval(compile(last_expr, "<sandbox>", "eval"), self._namespace)

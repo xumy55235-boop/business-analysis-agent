@@ -9,6 +9,7 @@ Covers:
 """
 
 from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
 
@@ -20,16 +21,16 @@ from ba_agent.domain.chain_retail import (
 )
 
 __all__ = [
-    "StoreUnitEconomicsReport",
-    "compute_store_unit_economics",
-    "compute_sssg_decomposition",
-    "SaaSMetricsReport",
-    "ManufacturingCVPReport",
     "DCFValuationReport",
-    "compute_ecommerce_channel_metrics",
-    "compute_saas_arr_metrics",
-    "compute_manufacturing_cvp_and_ccc",
+    "ManufacturingCVPReport",
+    "SaaSMetricsReport",
+    "StoreUnitEconomicsReport",
     "compute_dcf_valuation",
+    "compute_ecommerce_channel_metrics",
+    "compute_manufacturing_cvp_and_ccc",
+    "compute_saas_arr_metrics",
+    "compute_sssg_decomposition",
+    "compute_store_unit_economics",
     "generate_all_synthetic_benchmarks",
 ]
 
@@ -161,10 +162,10 @@ def compute_manufacturing_cvp_and_ccc(
     operating_profit = (units_sold * unit_cm) - fixed_overhead
 
     annual_cogs = total_variable_cost + (fixed_overhead * 0.6)
-    dio = (avg_inventory / annual_cogs) * 365.0
-    dso = (avg_accounts_receivable / revenue) * 365.0
-    dpo = (avg_accounts_payable / annual_cogs) * 365.0
-    ccc = dio + dso - dpo
+    dio_r = round((avg_inventory / annual_cogs) * 365.0, 2)
+    dso_r = round((avg_accounts_receivable / revenue) * 365.0, 2)
+    dpo_r = round((avg_accounts_payable / annual_cogs) * 365.0, 2)
+    ccc_r = round(dio_r + dso_r - dpo_r, 2)
 
     return ManufacturingCVPReport(
         unit_contribution_margin=round(unit_cm, 2),
@@ -173,10 +174,10 @@ def compute_manufacturing_cvp_and_ccc(
         breakeven_revenue=round(breakeven_revenue, 2),
         margin_of_safety_pct=round(margin_of_safety_pct, 2),
         operating_profit=round(operating_profit, 2),
-        dio_days=round(dio, 2),
-        dso_days=round(dso, 2),
-        dpo_days=round(dpo, 2),
-        cash_conversion_cycle_days=round(ccc, 2),
+        dio_days=dio_r,
+        dso_days=dso_r,
+        dpo_days=dpo_r,
+        cash_conversion_cycle_days=ccc_r,
     )
 
 

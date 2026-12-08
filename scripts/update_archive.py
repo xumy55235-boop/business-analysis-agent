@@ -7,14 +7,14 @@ and mirrors a copy to the parent `Gemini/` workspace folder for immediate user i
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
-from pathlib import Path
 import re
 import subprocess
 import sys
-import yaml
+from datetime import UTC, datetime
+from pathlib import Path
 
+import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE_PATH = PROJECT_ROOT / "docs" / "ITERATION_AND_TEST_ARCHIVE.md"
@@ -99,7 +99,7 @@ def build_version_block(
     repo_url: str,
     summary: str,
 ) -> tuple[str, str]:
-    now_str = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
+    now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
     commit_sha = get_git_commit_short()
     ok, pytest_log, cases = run_pytest_and_collect()
     passed_count = sum(1 for c in cases if c["status"] == "PASSED")
