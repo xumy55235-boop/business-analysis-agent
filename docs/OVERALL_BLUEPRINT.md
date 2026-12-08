@@ -1,127 +1,141 @@
-# 基于代码执行的综合性商业分析智能体 —— 整体设计与实施大纲（已核定执行版）
+# 基于代码执行的综合性商业分析智能体 —— 整体设计与实施大纲（V2 全面规范核定版）
 
-> **文档状态**：✅ **已根据您的审核意见完成环境部署（全量挂载于 D 盘）、Gemini 4 优先架构锁定、公开 GitHub 建库及 `v0.1.0` 基线归档**  
-> **主力模型**：Google Gemini 4 系列（`google-genai >= 3.5.0`，`gemini-4-carbon` / `gemini-4-argon` / `gemini-4-hydrogen` / `gemini-decision-1`）  
-> **核心行业标杆范式**：**高频连锁新零售与现制饮品企业（以瑞幸咖啡 Luckin Coffee 为核心标杆）** + 通用企业经营分析  
+> **文档状态**：✅ **已纳入四大补充铁律（跨行业场景扩展 + 每次迭代独立可直接运行单文件 + 工作流文件持久化 + 数据来源/规模披露与严禁未脱敏隐私数据红线）**  
+> **主力模型**：Google Gemini 4 系列（`google-genai >= 3.5.0`：`gemini-4-carbon` / `gemini-4-argon` / `gemini-4-hydrogen` / `gemini-decision-1`）  
 > **公开 GitHub 仓库**：https://github.com/xumy55235-boop/business-analysis-agent  
-> **全生命周期版本演进与测试活文档**：
-> - 仓库内主档：[ITERATION_AND_TEST_ARCHIVE.md](file:///c:/Users/徐铭阳/Documents/Gemini/business-analysis-agent/docs/ITERATION_AND_TEST_ARCHIVE.md)
-> - `Gemini` 目录实时镜像：[智能体版本演进_提示词源码与测试全量档案.md](file:///c:/Users/徐铭阳/Documents/Gemini/智能体版本演进_提示词源码与测试全量档案.md)
+> **核心工程与档案入口**：
+> - 本地代码与历次独立运行包目录：[business-analysis-agent/iterations](file:///c:/Users/徐铭阳/Documents/Gemini/business-analysis-agent/iterations)
+> - 工作流定义目录：[business-analysis-agent/workflows](file:///c:/Users/徐铭阳/Documents/Gemini/business-analysis-agent/workflows)
+> - 全生命周期总索引活文档：[智能体版本演进_提示词源码与测试全量档案.md](file:///c:/Users/徐铭阳/Documents/Gemini/智能体版本演进_提示词源码与测试全量档案.md)
 
 ---
 
-## 一、 项目定位与核心设计理念
+## 一、 项目愿景与四大工程铁律
 
-传统大模型在做商业分析时，极易出现**“算术幻觉、口径混同（如把新开门店营收混入同店增长）、结论空泛、无法复现”**四大痛点。本项目采用 **Code-Act（代码驱动执行）+ Gemini 4 Multi-Agent（多智能体协同）+ Zero-Unbacked-Numbers（零无据数字）** 的工程范式：
+本项目采用 **Code-Act（代码驱动执行）+ Gemini 4 Multi-Agent（多智能体协同）** 构建企业级综合性商业分析智能体，并严格执行以下 **四大工程铁律**：
 
-1. **一切定量结论必经代码计算**：任何统计指标、同店同比（SSSG）、单店损益盈亏平衡点、优惠券价格弹性、A/B 检验与预测曲线，均由智能体动态编写 **DuckDB SQL / Python** 代码在有状态沙箱中真实运行得出，严禁大模型心算捏造数字。
-2. **高度契合“瑞幸咖啡式”高频连锁新零售企业的深度经营逻辑**：将万店连锁企业最核心的**“门店选址与单店 UE、加密分流评估、9.9 元券补贴效率与私域复购、爆品研发连带、门店级原料预测、同行财报对标”**内置为标准领域分析包（Domain Pack），同时向下兼容通用零售、电商与企业财务分析。
-3. **自愈与独立审计闭环（Self-Healing & Critic）**：代码报错自动捕获 Traceback 修正重试；独立质检角色（Critic Agent）对财务勾稽关系、量纲单位、辛普森悖论及外部数据 URL 溯源进行严苛复核。
-4. **GitHub + 版本活文档 100% 全链路追溯**：每一版迭代的代码、全角色提示词（Prompt）、核心源码快照、测试用例与实测日志均自动写入活文档并推送至公开 GitHub 仓库。
+1. **零无据数字铁律（Zero-Unbacked-Numbers）**：一切统计指标、增长拆解、漏斗归因、财务测算、显著性检验与预测模型，均由智能体编写 **Python / DuckDB SQL** 代码在沙箱中真实运行得出，严禁大模型心算捏造数字。
+2. **每次迭代“单文件即拷即跑”铁律（Standalone Copy-Paste Runnable Artifact）**：
+   * 除了标准的模块化工程结构（`src/`）外，**每一次迭代更新必须单独生成并保存一套无本地包路径耦合的独立交付文件**（位于 `iterations/<版本号>/` 下）。
+   * 其中的 `standalone_all_in_one_<版本号>.py` 将当版**提示词定义、核心功能源代码、合规合成测试数据生成器及全套自动化测试用例**打包在**同一个纯 Python 文件**内——您或任何协作者只需将该文件复制到任意装有基础依赖的 Python 环境（终端、Jupyter、Colab、IDE 单脚本）中直接运行 `python standalone_all_in_one_<版本号>.py`，即可零报错复现全部功能并输出测试报告。
+3. **全链路工作流持久化铁律（Workflow Persistence）**：
+   * 完整保存**多智能体协同编排工作流文件**（`workflows/agent_dag_workflow_<版本号>.yaml` 及 `.json` 状态机拓扑定义）、**自动化迭代构建与评测工作流脚本**（`workflows/run_iteration_pipeline.ps1`）及 **CI 工作流文件**（`workflows/github_ci_workflow.yml`）。
+4. **数据来源透明披露与隐私脱敏红线铁律（Data Provenance & Zero-PII Redline）**：
+   * **强制三要素披露**：每一次迭代测试与更新，必须在测试记录中明确说明所用数据的 **① 数据来源（Source）、② 数据规模（Scale：表数/行数/列数/时间跨度/体积）、③ 获取或生成方式（Acquisition Method）**。
+   * **严禁未脱敏隐私数据**：严禁使用、存储或上传任何含真实个人身份信息（姓名、手机号、身份证号、邮箱、银行卡号、精确住址、设备明文 ID）或未脱敏企业商业机密的数据；系统内置 **代码级 PII 隐私扫描拦截器**，一旦检测到疑似未脱敏隐私字段或明文敏感数据，自动阻断执行与 GitHub 提交。
 
 ---
 
-## 二、 核心业务场景深耕：以“瑞幸咖啡”为标杆的六大商业分析域
+## 二、 聚焦业务场景扩展：五大核心行业商业分析矩阵
 
-针对类似**瑞幸咖啡（Luckin Coffee）**这类“高频消费、万店直营+联营扩张、强数字化私域、高频爆品迭代”的现代商业体，智能体重点构建以下六大深度分析能力：
+在保留“瑞幸咖啡式连锁新零售”深度能力的基础上，将智能体的聚焦场景适当扩展为覆盖现代商业主流业态的 **五大跨行业分析矩阵**，实现“通用底座 + 行业专业算子”双层架构：
 
-| 商业分析域 | 典型高价值业务问题（瑞幸咖啡标杆场景） | 底层代码执行与量化建模方法 |
+| 行业业态板块 | 代表性企业/业务形态 | 核心商业分析命题与内置量化模型 |
 | :--- | :--- | :--- |
-| **1. 数据探查与经营脏数据治理 (EDA & Data Hygiene)** | POS 订单流水中是否存在测试废单、未核销退单、异常负金额或门店编码重复？ | DuckDB + Polars 多表主键完整性校验、时间序列断档检测、极端离群单清洗与清洗前后差异审计表 |
-| **2. 门店经营、单店经济模型与同店归因 (Store UE, SSSG & Cannibalization)** | 某区域门店经营利润率为何下滑？是杯量下降、9.9 元券拉低实收杯单价（ASP），还是租金/人工刚性上涨？加密开新店对 500 米内老店分流了多少杯量？ | 单店月度 P&L 测算（吊牌 GMV vs 实收净额、COGS、租金、人工、折旧、日均盈亏平衡杯量、Capex 回本周期）；严格锁定成熟店（营业 ≥12 个月）的 **SSSG 量价拆解**；商圈距离矩阵分流率建模 |
-| **3. 私域用户增长、复购留存与券补贴效率 (MTUs, Cohort & Coupon ROI)** | 9.9 元店庆周券究竟带来了增量毛利，还是侵蚀了原本愿意付 14~16 元的老客利润？哪类沉睡会员最值得发券唤醒？ | 月均交易用户（MTUs = 新客 + 留存老客 + 唤醒客）拆解、月度同期群复购留存热力图（Cohort）、RFM 客户价值分层、价格弹性系数测算、发券实验 **A/B Test 显著性检验（置信区间 + p 值）** |
-| **4. 爆品矩阵、连带率与生命周期分析 (Product Mix & Menu Engineering)** | 新品（如生椰拿铁/联名款）上新首周复购率如何？是否带动了烘焙轻食连带购买？哪些长尾低效 SKU 应当下架？ | 波士顿产品矩阵（销量 × 毛利率象限）、购物篮关联规则（连带率 Lift）、新品尝鲜客向常驻客转化漏斗 |
-| **5. 门店级销量预测与供应链补货测算 (Demand Forecasting & Inventory)** | 下周降温+节假日各城市门店预计消耗多少升鲜奶与咖啡豆？如何平衡缺货损失与鲜奶报损率？ | 融合星期效应、节假日、气温降水与大促特征的时间序列及机器学习预测（SARIMAX / LightGBM + SHAP 归因）、安全库存与报损成本模拟 |
-| **6. 上市公司财报三表与赛道竞品情报 (Financials & Competitive Intel)** | 瑞幸咖啡对比星巴克中国、库迪咖啡、蜜雪冰城、霸王茶姬的开店速度、自营门店利润率与供应链壁垒有何异同？现制咖啡下沉市场空间（TAM/SAM/SOM）有多大？ | Tavily 深度联网检索 + AkShare / yfinance 上市公司历年财报拉取、三表勾稽比率对比、波特五力/SWOT 分析（强制附带真实财报/研报 URL 溯源） |
+| **1. 连锁新零售、餐饮与大消费 (Chain Retail, F&B & FMCG)** | 瑞幸咖啡、霸王茶姬、山姆/名创优品、快消品牌 | **单店经济模型（Store UE）**（日杯量/单量、吊牌价 vs 券后实收 ASP、COGS、租金人工、盈亏平衡点与回本周期）、**同店销售增长率（SSSG 量价拆解）**、加密开店分流评估（Cannibalization）、门店级日度销量与鲜食/原料损耗预测 |
+| **2. 平台电商、全渠道增长与 DTC 品牌 (E-Commerce & Growth Marketing)** | 综合电商、抖音/快手直播电商、跨境 DTC 独立站 | **多渠道投流归因与营销 ROI/ROAS**（付费流量 vs 自然流量、CPA/CAC）、**AARRR 全链路转化漏斗**、大促 GMV 净额拆解（剔除退货率/拒收率后的净营收与净毛利）、购物篮连带率（Market Basket Lift）、RFM 会员分层与优惠券价格弹性 A/B Test |
+| **3. 互联网、SaaS 软件与订阅经济 (SaaS, TMT & Subscription)** | 企业级 SaaS、AI 订阅产品、内容付费平台 | **ARR / MRR 经常性收入瀑布拆解**（New 新增 + Expansion 增购 - Contraction 缩减 - Churn 流失）、**NDR（净收入留存率）与 GDR（毛留存率）**、LTV / CAC 与 CAC 回收期（Payback Months）、**Rule of 40** 健康度评估、同期群功能留存（Cohort） |
+| **4. 制造业、供应链与 ToB 企业经营 (Manufacturing, Supply Chain & B2B)** | 智能制造、消费电子代工、工业品经销与物流供应链 | **量本利分析（CVP：固定成本/变动成本/边际贡献率/安全边际率）**、标准成本差异拆解（材料价差与量差、产能利用率摊薄效应）、**营运资金周转效率（DIO 库存周转天数 / DSO 应收天数 / DPO 应付天数 / CCC 现金转换周期）**、大客户帕累托（80/20）集中度与回款账龄风险 |
+| **5. 企业战略投研、财务三表尽调与赛道研究 (Corporate Finance & Market Strategy)** | 上市公司财报对标、新业务立项可研、PE/VC 商业尽调 | **财务三表勾稽与杜邦 ROE 多层拆解**、**DCF / NPV / IRR 现金流折现估值**、单变量/双变量敏感性矩阵与蒙特卡洛（Monte Carlo）风险模拟、**TAM / SAM / SOM 市场空间测算**、跨上市公司公开财报与行业宏观对标（带权威 URL 溯源） |
 
 ---
 
-## 三、 系统技术架构与 Gemini 4 模型路由设计
+## 三、 系统技术架构与多智能体工作流设计
 
-### 3.1 多智能体协同与代码沙箱工作流
+### 3.1 多智能体协同编排拓扑（已固化为 `workflows/` 标准工作流文件）
 
 ```mermaid
 flowchart TD
-    User["用户输入：商业分析问题 + 门店/订单/财务数据 / 竞品主题"] --> Orchestrator["1. 总控商业分析师 (gemini-4-carbon)<br/>MECE 假设树拆解 · 连锁新零售框架映射 · DAG 计划"]
+    Input["用户输入：跨行业商业问题 + 数据源"] --> PrivacyGate["0. 数据合规与 PII 脱敏守卫 (Privacy & PII Scanner)<br/>拦截手机号/身份证/邮箱/银行卡明文 · 校验数据血缘登记"]
     
-    Orchestrator --> DataCoder["2. 代码与量化建模智能体 (gemini-4-argon)<br/>编写 DuckDB SQL & Python 分析代码"]
-    Orchestrator --> Researcher["3. 市场与财报情报智能体 (gemini-4-hydrogen)<br/>Tavily 深度检索 · AkShare/yfinance 财报与宏观数据"]
+    PrivacyGate -- "检测到未脱敏隐私 (HARD BLOCK)" --> RejectPII["阻断运行并提示脱敏规范"]
+    PrivacyGate -- "合规放行" --> Orchestrator["1. 总控商业分析师 (gemini-4-carbon)<br/>识别所属行业业态 · MECE 假设树拆解 · 生成 DAG 工作流"]
+    
+    Orchestrator --> DataCoder["2. 代码与量化建模智能体 (gemini-4-argon)<br/>调用五大行业算子 · 编写 DuckDB SQL & Python 代码"]
+    Orchestrator --> Researcher["3. 市场与财报情报智能体 (gemini-4-hydrogen)<br/>Tavily 深度检索 · AkShare/yfinance 公开财报与宏观数据"]
     
     DataCoder --> Sandbox["有状态代码执行沙箱 (Stateful Python / DuckDB Sandbox)<br/>AST 安全守卫 · Pandas/Polars · Statsmodels · LightGBM · Plotly"]
-    Sandbox -- "报错 Traceback (自动自愈调试 <= 3 次)" --> DataCoder
-    Sandbox -- "精确数值表 / 统计检验结果 / 图表工件" --> Critic["4. 质检与财务审计智能体 (gemini-4-carbon / gemini-decision-1)<br/>勾稽闭合核验 · SSSG/ASP 口径审计 · 辛普森悖论排查 · 引用核验"]
-    Researcher -- "带 URL 溯源的竞品与财报数据表" --> Critic
+    Sandbox -- "报错 Traceback (自愈重试 <= 3 次)" --> DataCoder
+    Sandbox -- "精确数值表 / 统计检验结果 / 图表工件" --> Critic["4. 质检与财务审计智能体 (gemini-4-carbon / gemini-decision-1)<br/>跨行业勾稽核验 · 统计显著性审计 · 辛普森悖论排查 · 引用溯源"]
+    Researcher -- "带公开 URL 溯源的行业与财报数据" --> Critic
     
-    Critic -- "AUDIT_REJECTED (打回重算或补查证据)" --> Orchestrator
-    Critic -- "AUDIT_PASSED" --> Reporter["5. 咨询报告合成智能体 (gemini-4-carbon)<br/>金字塔原理叙事 · 可落地量化策略建议 · 多格式导出"]
+    Critic -- "AUDIT_REJECTED (打回修正口径或重算)" --> Orchestrator
+    Critic -- "AUDIT_PASSED" --> Reporter["5. 咨询报告合成智能体 (gemini-4-carbon)<br/>金字塔原理叙事 · 量化落地策略 · 附数据来源与规模声明"]
     
-    Reporter --> Output["最终交付物：管理层商业分析报告 (HTML/PDF/PPTX/MD)<br/>+ 带公式 Excel 测算底稿 + 完整可复现实验代码"]
+    Reporter --> Output["交付物：咨询级报告 (HTML/PDF/PPTX/MD) + 带公式 Excel 底稿 + 完整可复现单文件代码"]
 ```
 
-### 3.2 Gemini 4 官方 SDK 分级路由策略
-基于官方最新 `google-genai`（Interactions API），针对不同认知负载精准匹配模型：
-* **`gemini-4-carbon`**（旗舰深度推理）：担任 **总控规划师（Orchestrator）**、**财务质检审计官（Critic Auditor）** 与 **咨询报告合成师（Report Synthesizer）**，确保假设拆解严密、审计零疏漏、报告具备管理咨询合伙人水准。
-* **`gemini-4-argon`**（高效代码与生产闭环）：担任 **数据与代码执行智能体（Code-Act Analyst）**，高性价比、低延迟完成多轮 SQL/Python 编写与报错自愈。
-* **`gemini-4-hydrogen`**（高速均衡多模态）：担任 **市场与行业情报智能体（Market Researcher）**，快速并发处理大量网页抽取与竞品财报摘要。
-* **`gemini-decision-1`**（零输出 Token 概率校准决策）：用于自动化评测门控与质检打分（`client.decisions.create`）。
+---
+
+## 四、 每次迭代的独立文件封装、工作流保存与目录规范
+
+为确保**“任何人在任何时候打开任意一个历史版本，都能把代码直接复制到 Python 环境一键跑通，且工作流、测试记录与数据来源一目了然”**，仓库确立如下双轨目录规范：
+
+```text
+business-analysis-agent/
+├── docs/
+│   ├── OVERALL_BLUEPRINT.md              # 本整体设计大纲
+│   └── ITERATION_AND_TEST_ARCHIVE.md     # 全局版本演进总索引与全量历史档案（同步镜像至 Gemini/ 目录）
+├── workflows/                            # ★ 核心：持久化的工作流文件目录
+│   ├── agent_dag_workflow_v0.1.1.yaml    # 多智能体编排状态机与节点路由工作流定义 (YAML)
+│   ├── agent_dag_workflow_v0.1.1.json    # 多智能体工作流机器可读 Schema (JSON)
+│   ├── run_iteration_pipeline.ps1        # 本地一键测试、隐私扫描、单文件打包与归档工作流脚本
+│   └── github_ci_workflow.yml            # GitHub Actions 持续集成自动化测试工作流模板
+├── iterations/                           # ★ 核心：按版本号独立封存的可直接运行代码与测试档案包
+│   ├── v0.1.0/
+│   └── v0.1.1/
+│       ├── standalone_all_in_one_v0.1.1.py   # ★【单文件即拷即跑版】内含当版提示词+核心源码+合成数据生成器+全量测试用例，零外部本地包依赖，复制到任意 Python 环境直接运行！
+│       ├── source_code_v0.1.1.py             # 当版纯核心功能源码独立合并单文件
+│       ├── test_cases_v0.1.1.py              # 当版测试用例独立单文件（支持 python 直接运行或 pytest 运行）
+│       ├── test_record_v0.1.1.md             # 当版独立测试执行记录、耗时、断言明细与数据来源/规模/脱敏审计报告
+│       └── workflow_snapshot_v0.1.1.yaml     # 当版锁定的工作流快照文件
+├── prompts/                              # 模块化工程的多角色 YAML 提示词
+├── src/ba_agent/                         # 模块化工程源码包（配置、Gemini 客户端、沙箱、PII 守卫、跨行业算子）
+├── tests/                                # 模块化工程 Pytest 自动化测试套件
+└── scripts/
+    └── build_iteration_bundle.py         # 自动化打包器：每次迭代自动生成 iterations/<vX.Y.Z>/ 全部独立文件并实测直接运行！
+```
+
+### 4.1 `standalone_all_in_one_<version>.py` 的“即拷即跑”设计标准
+1. **零本地相对导入**：绝不包含 `from ba_agent.xxx import yyy` 等依赖特定文件夹结构的语句，仅引用 Python 标准库及通用科学计算库（`pandas`、`numpy`、`duckdb`、`pydantic`、`pyyaml` 等）。
+2. **内嵌确定性合规合成数据生成器**：无需外部挂载神秘 CSV 文件，脚本运行即自动用固定随机种子（`seed=42`）在内存中生成符合商业统计规律的合成数据集，保证异地复制后 **100% 独立可复现**。
+3. **自带 `if __name__ == "__main__":` 自检测试运行器**：直接执行 `python standalone_all_in_one_v0.1.1.py`，终端会自动逐条运行全部测试用例，输出每项测试的输入规模、计算结果、断言比对状态（`PASS`/`FAIL`）与汇总统计表。
 
 ---
 
-## 四、 已安装完毕的 D 盘工具链、插件与依赖清单（实测台账）
+## 五、 数据来源、规模披露与隐私合规脱敏红线规范
 
-按照您的要求，**所有新增命令行程序、Python 3.12 运行时、包缓存、项目独立虚拟环境及浏览器渲染内核均已 100% 安装在 `D:\dev\` 目录下**，不占用 C 盘空间。
+### 5.1 允许接入的三类合规数据源
+1. **类别 S（Synthetic 确定性程序合成仿真数据）**：基于公开行业均值参数（如连锁门店杯量分布、SaaS 订阅留存衰减曲线、制造业 BOM 成本结构）通过固定随机种子生成的纯虚拟仿真数据——**用于核心算法准确性回归测试，零真实隐私风险**。
+2. **类别 P（Public 官方公开财报与宏观统计数据）**：通过 `akshare`、`yfinance` 或官方披露渠道获取的上市公司公开季报/年报（SEC / 港交所 / 沪深交易所）及国家统计局公开宏观经济数据——**强制记录接口名称、查询时间范围与官方出处链接**。
+3. **类别 O / A（Open-Source / Anonymized 开源基准集或经严格不可逆脱敏的业务数据）**：
+   * 开源数据集须具备明确开源许可证（如 CC-BY / MIT / UCI Machine Learning Repository）；
+   * 若未来您导入自有业务表格进行分析，必须先经过本地脱敏流水线处理：**直接标识符（姓名、手机、身份证、邮箱、详细地址）一律剔除或做加盐 SHA-256 不可逆哈希**，且原始业务数据存放于 `.gitignore` 严格排除的本地隔离目录（`D:\dev\ba_agent_workspace\private_local_only`），**绝对禁止随代码提交至 GitHub 公共仓库**。
 
-### 4.1 D 盘系统级命令行程序与运行环境
+### 5.2 每次迭代测试报告必填的《数据血缘与合规审计表》模板
 
-| 组件名称 | 状态 | 实测版本 | D 盘安装路径 / 环境变量配置 |
-| :--- | :---: | :---: | :--- |
-| **GitHub CLI (`gh`)** | ✅ 已装 | `2.106.1` | `D:\dev\tools\gh\bin\gh.exe`（已加入用户 `PATH`，已认证 `xumy55235-boop`） |
-| **`uv` 包与环境管理器** | ✅ 已装 | `0.13.13` | `D:\dev\tools\uv\bin\uv.exe`（`UV_CACHE_DIR`、`UV_TOOL_DIR` 全指向 `D:\dev\tools\uv`） |
-| **Python 3.12 独立运行时** | ✅ 已装 | `3.12.16` | `D:\dev\tools\uv\python`（`UV_PYTHON_INSTALL_DIR`） |
-| **项目独立 Python 虚拟环境** | ✅ 已装 | 159 个核心包 | `D:\dev\venvs\business-analysis-agent` |
-| **Playwright Chromium 内核** | ✅ 已装 | `159.0.8154.6` | `D:\dev\tools\ms-playwright`（`PLAYWRIGHT_BROWSERS_PATH`） |
-| **Pandoc 文档转换引擎** | ✅ 已装 | `3.14` | `D:\dev\tools\pandoc\bin\pandoc.exe`（已加入用户 `PATH`） |
-| **沙箱运行工作目录** | ✅ 已建 | - | `D:\dev\ba_agent_workspace` |
+每次版本更新生成的 `iterations/<version>/test_record_<version>.md` 及全局总档案中，必须包含如下标准披露表：
 
-### 4.2 已启用的 Antigravity 平台插件
-* ✅ **Gemini API**（`antigravity-plugins-official/plugin/gemini-api`）：提供 Gemini 4 Interactions API 与 Agent 最新官方规范。
-* ✅ **Tavily**（`antigravity-plugins-partners/plugin/tavily`）：提供行业规模、竞品门店动态与研报联网深度检索能力。
-
-### 4.3 已安装就绪的 Python 核心库版本摘录（位于 `D:\dev\venvs\business-analysis-agent`）
-* **模型与智能体编排**：`google-genai 3.8.0`、`langgraph 1.2.25`、`langchain-core 1.9.2`、`pydantic 2.14.4`
-* **数据沙箱与高性能引擎**：`duckdb 2.0.1`、`polars 2.2.0`、`pandas 3.1.2`、`pyarrow 26.0.1`、`jupyter-client 8.10.0`、`ipykernel 7.4.0`
-* **统计检验、机器学习与归因**：`scipy`、`statsmodels`、`scikit-learn`、`lightgbm 4.7.0`、`shap`
-* **金融财报与外部情报采集**：`akshare 1.20.75`、`yfinance`、`tavily-python`、`trafilatura`、`httpx 0.29.0`
-* **可视化报告与 Web 工作台**：`plotly 7.2.0`、`matplotlib 3.11.2`、`seaborn`、`python-pptx`、`openpyxl 3.1.5`、`xlsxwriter`、`playwright 1.65.3`、`fastapi 0.165.2`、`streamlit`
-* **自动化测试与代码质量**：`pytest 9.2.0`、`pytest-asyncio 1.5.0`、`pytest-cov 7.1.0`、`ruff`
+| 数据集标识 | 适用行业场景 | 数据来源类别 | 数据规模（行数 × 列数 / 时间跨度 / 内存体积） | 获取或生成方式（可复现命令/函数） | PII 隐私脱敏扫描结果 |
+| :--- | :--- | :--- | :--- | :--- | :---: |
+| `SYNTH_RETAIL_STORES_V1` | 连锁零售与现制饮品 | 类别 S：程序合成仿真 | 120 家门店 × 10 列（跨度 24 个月，约 18 KB） | 内置 `generate_synthetic_retail_stores(seed=42)` | ✅ 0 敏感字段（PASS） |
+| `SYNTH_ECOM_CHANNELS_V1` | 平台电商全渠道投流 | 类别 S：程序合成仿真 | 6 大投放渠道 × 9 列（月度汇总，约 4 KB） | 内置 `generate_synthetic_ecommerce_channels(seed=42)` | ✅ 0 敏感字段（PASS） |
+| `SYNTH_SAAS_ARR_V1` | SaaS 软件订阅留存 | 类别 S：程序合成仿真 | 200 家企业客户 × 8 列（季度队列，约 22 KB） | 内置 `generate_synthetic_saas_cohorts(seed=42)` | ✅ 0 敏感字段（PASS） |
+| `SYNTH_MFG_CVP_V1` | 制造业量本利与周转 | 类别 S：程序合成仿真 | 4 条产线 × 11 列（季度经营台账，约 5 KB） | 内置 `generate_synthetic_manufacturing_lines(seed=42)` | ✅ 0 敏感字段（PASS） |
 
 ---
 
-## 五、 GitHub 公开仓库治理与全量活文档规范（已落地上线）
+## 六、 已部署完毕的 D 盘工具链与分阶段迭代路线图
 
-### 5.1 公开 GitHub 仓库信息
-* **仓库地址**：https://github.com/xumy55235-boop/business-analysis-agent （Public 公开库）
-* **本地代码仓路径**：[business-analysis-agent](file:///c:/Users/徐铭阳/Documents/Gemini/business-analysis-agent)
-* **首版基线 Tag**：`v0.1.0`
+### 6.1 D 盘运行环境（已全部就绪）
+* **命令行工具**：`D:\dev\tools\gh\bin\gh.exe` (`2.106.1`)、`D:\dev\tools\uv\bin\uv.exe` (`0.13.13`)、`D:\dev\tools\pandoc\bin\pandoc.exe` (`3.14`)
+* **Python 3.12 运行时与虚拟环境**：`D:\dev\tools\uv\python` (`3.12.16`) + `D:\dev\venvs\business-analysis-agent`（159 个核心分析包，含 `google-genai 3.8.0`、`langgraph 1.2.25`、`duckdb 2.0.1`、`polars 2.2.0`、`pandas 3.1.2`、`akshare 1.20.75`、`plotly 7.2.0` 等）
+* **浏览器渲染内核与沙箱目录**：`D:\dev\tools\ms-playwright` + `D:\dev\ba_agent_workspace`
+* **Antigravity 平台插件**：`Gemini API`（已启用）、`Tavily`（已启用）
 
-### 5.2 每一次迭代强制执行的“四步闭环 SOP”
-后续从 `v0.2.0` 到 `v1.0.0` 的每一次功能开发或提示词调优，均严格遵循以下自动化流程：
-1. **编码与提示词迭代**：在 `src/ba_agent/` 更新代码，在 `prompts/*.yaml` 更新角色提示词（附版本号）。
-2. **新增/执行自动化测试用例**：在 `tests/` 中编写覆盖标准业务场景与边界异常的 Pytest 测试用例（含瑞幸式门店经营基准数据断言）。
-3. **一键生成并校验《版本演进与测试全量档案》**：
-   运行 `scripts/update_archive.py --version vX.Y.Z --summary "..."`，脚本将自动执行全量 Pytest，并把**本版全量提示词全文（含 SHA256 指纹）、核心源代码全文、测试用例源码以及真实终端测试通过率日志**固化追加至：
-   * 仓库内：[docs/ITERATION_AND_TEST_ARCHIVE.md](file:///c:/Users/徐铭阳/Documents/Gemini/business-analysis-agent/docs/ITERATION_AND_TEST_ARCHIVE.md)
-   * `Gemini` 文件夹实时镜像：[智能体版本演进_提示词源码与测试全量档案.md](file:///c:/Users/徐铭阳/Documents/Gemini/智能体版本演进_提示词源码与测试全量档案.md)
-   *(注：采用 `<!-- VERSION_START: vX.Y.Z -->` 锚点分块设计，新版本永远向后追加，历史每一版的提示词、源码与测试记录永久保留、随时对比)*
-4. **Git Commit + Tag 推送 GitHub**：将代码与更新后的全量档案一并提交并打上版本 Tag 推送至 GitHub 远端仓库。
-
----
-
-## 六、 后续分阶段开发路线图（从 `v0.1.0` 迈向 `v1.0.0`）
-
-* ✅ **Phase 0（`v0.1.0` — 已完成）**：D 盘全套工具链与 Python 3.12 环境搭建、Gemini 4 客户端与模型守卫、五角色初版提示词体系、有状态 Python/DuckDB AST 安全代码沙箱、瑞幸式单店 UE 与 SSSG 量价拆解基线模块、5 项基础自动化测试（100% 通过）、GitHub 公开库创建及首版活文档归档。
-* 🔜 **Phase 1（`v0.2.0`）**：接入 Gemini 4 Code-Act 自动写代码与报错自愈循环（Self-Healing Loop），构建**瑞幸式连锁咖啡模拟经营全套仿真数据集**（门店档案表、百万级订单明细表、优惠券核销表、商品 BOM 成本表）及自动数据体检清洗智能体。
-* 🔜 **Phase 2（`v0.3.0` ~ `v0.4.0`）**：开发连锁新零售深度分析技能包——加密开店分流评估、同期群复购留存（Cohort）、RFM 会员分层、9.9 元券价格弹性与 A/B Test 显著性检验、门店销量时间序列/LightGBM 预测及 Critic 质检审计闭环。
-* 🔜 **Phase 3（`v0.5.0`）**：打通 Market Researcher 外部情报智能体（Tavily 联网深度搜索 + AkShare/yfinance 瑞幸/星巴克/蜜雪冰城等公开财报与社零数据自动拉取对标）。
-* 🔜 **Phase 4（`v0.6.0` ~ `v0.8.0`）**：基于 LangGraph 串联五大智能体完整状态图，上线咨询级金字塔报告引擎（自动生成 Plotly 交互式瀑布图/留存热力图/门店象限图，一键导出 HTML 看板、高清 PDF、PPTX 及带公式的 Excel 单店财务测算底稿）。
-* 🔜 **Phase 5（`v0.9.0` ~ `v1.0.0`）**：上线 Streamlit / FastAPI 可视化商业分析工作台 UI，完成 30+ 综合商业案例基准压测，在 GitHub 发布 `v1.0.0` 正式版。
+### 6.2 分阶段迭代开发路线图
+* ✅ **Phase 0（`v0.1.0` → `v0.1.1` 基线治理与跨行业底座版）**：完成 D 盘环境、公开 GitHub 仓库、五大跨行业场景算子基线、代码级 PII 隐私扫描拦截器、工作流文件持久化、以及每次迭代独立可直接运行单文件（`standalone_all_in_one_v0.1.1.py`）与数据合规台账机制。
+* ⏸️ **Phase 1（`v0.2.0` — 待您审阅确认本版规范后再启动）**：Gemini 4 Code-Act 自动编写 SQL/Python 探查清洗与报错自愈闭环（支持跨行业多表关联与异常自动诊断）。
+* ⏸️ **Phase 2（`v0.3.0` ~ `v0.4.0`）**：深化五大行业高阶分析技能库（同期群 Cohort、RFM、A/B Test 显著性检验、DCF/蒙特卡洛财务估值、时间序列/LightGBM 预测与 SHAP 归因）及 Critic 审计节点。
+* ⏸️ **Phase 3（`v0.5.0`）**：接入外部公开市场与上市公司财报对标情报智能体（Tavily + AkShare / yfinance 公开合规数据源，强制附数据规模与 URL 出处）。
+* ⏸️ **Phase 4 ~ 5（`v0.6.0` ~ `v1.0.0`）**：LangGraph 全链路多智能体编排、金字塔咨询报告多格式导出（HTML/PDF/PPTX/带公式 Excel）与交互式 Web 工作台发布。

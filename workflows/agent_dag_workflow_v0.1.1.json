@@ -1,0 +1,26 @@
+{
+  "workflow_id": "multi_industry_code_act_ba_workflow",
+  "version": "0.1.1",
+  "primary_sdk": "google-genai>=3.5.0",
+  "zero_pii_redline": true,
+  "nodes": [
+    {"id": "privacy_and_provenance_gate", "role": "guard", "hard_abort_on_pii": true},
+    {"id": "orchestrator", "role": "planner", "model": "gemini-4-carbon", "prompt": "prompts/orchestrator.yaml"},
+    {"id": "code_analyst", "role": "coder", "model": "gemini-4-argon", "prompt": "prompts/code_analyst.yaml", "max_retries": 3},
+    {"id": "market_researcher", "role": "researcher", "model": "gemini-4-hydrogen", "prompt": "prompts/market_researcher.yaml"},
+    {"id": "critic_auditor", "role": "auditor", "model": "gemini-4-carbon", "decision_model": "gemini-decision-1", "prompt": "prompts/critic_auditor.yaml"},
+    {"id": "report_synthesizer", "role": "reporter", "model": "gemini-4-carbon", "prompt": "prompts/report_synthesizer.yaml"}
+  ],
+  "edges": [
+    {"source": "START", "target": "privacy_and_provenance_gate"},
+    {"source": "privacy_and_provenance_gate", "target": "orchestrator", "condition": "pii_scan_passed"},
+    {"source": "orchestrator", "target": "code_analyst"},
+    {"source": "orchestrator", "target": "market_researcher"},
+    {"source": "code_analyst", "target": "code_analyst", "condition": "on_traceback_retry_lt_3"},
+    {"source": "code_analyst", "target": "critic_auditor", "condition": "execution_succeeded"},
+    {"source": "market_researcher", "target": "critic_auditor"},
+    {"source": "critic_auditor", "target": "orchestrator", "condition": "AUDIT_REJECTED"},
+    {"source": "critic_auditor", "target": "report_synthesizer", "condition": "AUDIT_PASSED"},
+    {"source": "report_synthesizer", "target": "END"}
+  ]
+}

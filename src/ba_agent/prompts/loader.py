@@ -37,9 +37,14 @@ class PromptRegistry:
 
     def load_role(self, role: str) -> PromptSpec:
         path = self.prompts_dir / f"{role}.yaml"
-        if not path.exists():
+        embedded_map: dict[str, str] | None = globals().get("EMBEDDED_PROMPTS_YAML")
+        if path.exists():
+            raw_text = path.read_text(encoding="utf-8")
+        elif embedded_map and role in embedded_map:
+            raw_text = embedded_map[role]
+            path = Path(f"<embedded:{role}.yaml>")
+        else:
             raise FileNotFoundError(f"Prompt YAML not found for role '{role}': {path}")
-        raw_text = path.read_text(encoding="utf-8")
         data = yaml.safe_load(raw_text)
         for key in ("version", "role", "display_name", "recommended_model", "system_instruction"):
             if not data.get(key):

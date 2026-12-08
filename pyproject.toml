@@ -1,7 +1,7 @@
 [project]
 name = "business-analysis-agent"
-version = "0.1.0"
-description = "Gemini-powered Code-Act Comprehensive Business Analysis Agent (with Chain-Retail / Luckin Coffee domain pack)"
+version = "0.1.1"
+description = "Gemini 4 Code-Act Comprehensive Multi-Industry Business Analysis Agent with Zero-PII Compliance"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

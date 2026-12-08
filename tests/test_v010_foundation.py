@@ -29,7 +29,7 @@ def test_tc_prompt_002_all_role_prompts_valid() -> None:
     prompts = registry.load_all()
     assert set(prompts.keys()) == set(PromptRegistry.REQUIRED_ROLES)
     for role, spec in prompts.items():
-        assert spec.version == "0.1.0"
+        assert spec.version in {"0.1.0", "0.1.1"}
         assert spec.role == role
         assert len(spec.sha256) == 16
         assert len(spec.system_instruction) > 100
