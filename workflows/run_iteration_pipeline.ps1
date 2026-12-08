@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v0.1.1",
-    [string]$Summary = "扩展五大跨行业分析矩阵、落地Zero-PII隐私扫描守卫、持久化工作流及独立即拷即跑单文件迭代包"
+    [string]$Version = "v0.1.2",
+    [string]$Summary = "规范化每次迭代严格双文件交付（source_and_prompts.py 源码提示词合一可直跑单文件 + test_cases_and_records.docx Word测试档案）并同步独立工作流文件至Gemini目录"
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,18 +18,19 @@ Write-Host "=== [Step 2/4] Modular Pytest Suite Execution ==="
 & $VenvPython -m pytest -v
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "=== [Step 3/4] Build Standalone Copy-Paste Runnable Iteration Bundle & Provenance Report ==="
+Write-Host "=== [Step 3/4] Build Two-File Deliverable (.py Source+Prompts & .docx Word Tests+Records) ==="
 & $VenvPython scripts/build_iteration_bundle.py --version $Version --summary $Summary
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "=== [Step 4/4] Direct Standalone Execution Verification (Zero Package Path Coupling) ==="
-$StandaloneFile = Join-Path $ProjectRoot "iterations\$Version\standalone_all_in_one_$Version.py"
-$StandaloneTestsFile = Join-Path $ProjectRoot "iterations\$Version\test_cases_$Version.py"
-Push-Location (Split-Path -Parent $ProjectRoot)
+Write-Host "=== [Step 4/4] External Isolated Run Verification of source_and_prompts_$Version.py ==="
+$PyBundle = Join-Path $ProjectRoot "iterations\$Version\source_and_prompts_$Version.py"
+$IsolatedDir = Join-Path ([System.IO.Path]::GetTempPath()) "ba_agent_isolated_direct_run_verify"
+if (Test-Path $IsolatedDir) { Remove-Item $IsolatedDir -Recurse -Force }
+New-Item -ItemType Directory -Path $IsolatedDir -Force | Out-Null
+Copy-Item $PyBundle -Destination $IsolatedDir -Force
+Push-Location $IsolatedDir
 try {
-    & $VenvPython $StandaloneFile
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $VenvPython $StandaloneTestsFile
+    & $VenvPython (Join-Path $IsolatedDir "source_and_prompts_$Version.py")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     Pop-Location

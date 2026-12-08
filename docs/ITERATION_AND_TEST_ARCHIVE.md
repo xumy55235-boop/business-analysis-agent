@@ -12,6 +12,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `v0.1.0` | `2026-12-08` | `84f8066` | 初始化 Gemini 4 多智能体架构、五角色提示词、有状态 Python/DuckDB 安全沙箱及瑞幸式连锁新零售单店经济/SSSG测算基线 | **5/5 (100.0%)** |
 | `v0.1.1` | `2026-12-08` | `431f4cc` | 扩展五大跨行业分析矩阵、落地Zero-PII隐私扫描守卫、持久化工作流及独立即拷即跑单文件迭代包 | **11/11 (100.0%)** |
+| `v0.1.2` | `2026-12-08` | `7bc697c` | 规范化每次迭代严格双文件交付（source_and_prompts.py 源码提示词合一可直跑单文件 + test_cases_and_records.docx Word测试档案）并同步独立工作流文件至Gemini目录 | **11/11 (100.0%)** |
 <!-- SUMMARY_TABLE_END -->
 
 ---
@@ -990,3 +991,27 @@ tests/test_v011_multi_industry_and_compliance.py::test_tc_fin_011_corporate_dcf_
 ============================= 11 passed in 0.68s ==============================
 ```
 <!-- VERSION_END: v0.1.1 -->
+
+---
+
+<!-- VERSION_START: v0.1.2 -->
+## 版本快照：v0.1.2
+
+- **记录时间**：`2026-12-08 17:31:20 +0800`
+- **GitHub 仓库与 Tag**：[https://github.com/xumy55235-boop/business-analysis-agent/tree/v0.1.2](https://github.com/xumy55235-boop/business-analysis-agent/tree/v0.1.2) (Commit: `7bc697c`)
+- **本版核心演进摘要**：规范化每次迭代严格双文件交付（source_and_prompts.py 源码提示词合一可直跑单文件 + test_cases_and_records.docx Word测试档案）并同步独立工作流文件至Gemini目录
+- **本版严格双文件交付清单（位于 `iterations/v0.1.2/`）**：
+  1. **源代码 + 提示词合一可直跑单文件（`.py`）**：`iterations/v0.1.2/source_and_prompts_v0.1.2.py` (SHA256: `0a9927f975d0aa0b`，与仓库 `src/` 及 `prompts/` 100% 同步一致，已移出仓库隔离直跑验证通过)
+  2. **测试用例 + 测试记录 + 数据合规审计（Word `.docx`）**：`iterations/v0.1.2/test_cases_and_records_v0.1.2.docx` (SHA256: `fbc4f42ff44e8e3b`，测试通过率 **11/11 = 100.0%**)
+- **同步工作流文件位置**：
+  - 仓库内：`workflows/business_analysis_workflow.yaml` 及 `workflows/run_iteration_pipeline.ps1`
+  - `Gemini` 文件夹独立文件：`商业分析智能体_工作流文件.yaml`
+
+### `v0.1.2` 数据来源、规模、获取方式与隐私脱敏台账摘要
+
+| 数据集标识 | 覆盖行业场景 | 数据来源类别与说明 | 数据规模 | 获取方式 | PII 隐私扫描 |
+| :--- | :--- | :--- | :--- | :--- | :---: |
+| `SYNTH_RETAIL_STORES_V1` | 连锁新零售与现制饮品 (Chain Retail & F&B) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：基于公开连锁饮品行业店龄与单店杯量分布生成的 60 家虚拟门店经营台账（零真实门店或个人数据） | `60行×7列` (2025-Q3 vs 2026-Q3 (12-Month YoY Window), 4311B) | `ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_ECOM_CHANNELS_V1` | 平台电商与全渠道增长 (E-Commerce & Omnichannel Growth) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：涵盖短视频直播、搜索SEM、私域小程序等 6 大渠道的曝光、点击、毛GMV、退货率与投放花费汇总表（零用户明细） | `6行×8列` (2026-11 Single Month Campaign Summary, 597B) | `ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_SAAS_ACCOUNTS_V1` | 互联网与 SaaS 订阅经济 (SaaS & Subscription) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：80 个纯虚拟企业订阅编号（ENT-HASH-XXXX）的期初 MRR、增购与流失仿真队列（零真实企业或联系人信息） | `80行×5列` (2026-Q3 Subscription Cohort, 4988B) | `ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)` | ✅ PASS |
+<!-- VERSION_END: v0.1.2 -->

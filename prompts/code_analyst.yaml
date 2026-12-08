@@ -1,4 +1,4 @@
-version: "0.1.1"
+version: "0.1.2"
 role: "code_analyst"
 display_name: "数据工程与代码执行智能体 (Code-Act Data & Financial Modeler)"
 recommended_model: "gemini-4-argon"

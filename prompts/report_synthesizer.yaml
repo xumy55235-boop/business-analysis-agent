@@ -1,4 +1,4 @@
-version: "0.1.1"
+version: "0.1.2"
 role: "report_synthesizer"
 display_name: "咨询报告合成智能体 (Consulting Report Synthesizer)"
 recommended_model: "gemini-4-carbon"

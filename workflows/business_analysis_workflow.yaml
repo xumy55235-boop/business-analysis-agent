@@ -1,0 +1,146 @@
+# ==============================================================================
+# 综合性商业分析智能体 —— 全链路工作流定义文件 (Multi-Agent Runtime & Iteration Workflow)
+# 同步存储位置 1 (GitHub 仓库内): business-analysis-agent/workflows/business_analysis_workflow.yaml
+# 同步存储位置 2 (Gemini 根目录): Gemini/商业分析智能体_工作流文件.yaml
+# ==============================================================================
+
+workflow_id: "comprehensive_business_analysis_agent_workflow"
+version: "0.1.2"
+updated_at: "2026-12-08"
+repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
+primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
+
+# ------------------------------------------------------------------------------
+# 第一部分：数据隐私脱敏红线与数据血缘披露门控 (Zero-PII & Data Provenance Gate)
+# ------------------------------------------------------------------------------
+data_governance_gate:
+  zero_pii_redline: true
+  strictly_prohibited_data:
+    - "未脱敏中国大陆手机号 (CN_MOBILE_PHONE)"
+    - "未脱敏18位居民身份证号 (CN_RESIDENT_ID_18)"
+    - "未脱敏个人/企业私人电子邮箱 (EMAIL_ADDRESS)"
+    - "未脱敏银行卡号 (BANK_CARD_NUMBER)"
+    - "包含真实姓名、详细家庭住址等明文敏感列 (SENSITIVE_COLUMN_NAMES)"
+  allowed_data_sources:
+    - category: "Class-S (Programmatic Synthetic Data)"
+      description: "固定随机种子 (seed=42) 程序化生成的商业仿真数据集，零真实隐私风险"
+    - category: "Class-P (Public Authoritative Filings & Macro Data)"
+      description: "上市公司公开财报 (SEC/港交所/沪深交易所) 与国家统计局公开宏观数据 (附接口与官方URL)"
+    - category: "Class-A (Irreversibly Anonymized / Open-Source Benchmark)"
+      description: "具备明确开源协议的公开基准集，或经本地加盐 SHA-256 不可逆脱敏后的脱敏台账"
+  mandatory_disclosure_per_iteration:
+    - "dataset_id (数据集唯一标识)"
+    - "industry_domain (适用行业场景)"
+    - "source_category & source_description (数据来源类别与说明)"
+    - "row_count, column_count, time_span, memory_bytes (精确数据规模)"
+    - "acquisition_method (可复现获取或生成方式)"
+    - "pii_scan_passed (代码级 PII 隐私扫描结果)"
+
+# ------------------------------------------------------------------------------
+# 第二部分：多智能体协同运行状态机工作流 (Multi-Agent Runtime DAG Workflow)
+# ------------------------------------------------------------------------------
+multi_agent_runtime_dag:
+  supported_industries:
+    - id: "chain_retail_fb"
+      name: "连锁新零售、餐饮与大消费（如瑞幸咖啡、连锁商超、快消品牌）"
+      core_operators: ["compute_store_unit_economics", "compute_sssg_decomposition"]
+    - id: "ecommerce_omnichannel"
+      name: "平台电商、直播电商与 DTC 全渠道增长"
+      core_operators: ["compute_ecommerce_channel_metrics"]
+    - id: "saas_subscription"
+      name: "互联网、SaaS 软件与订阅经济"
+      core_operators: ["compute_saas_arr_metrics"]
+    - id: "manufacturing_supply_chain"
+      name: "制造业、供应链与 ToB 企业经营"
+      core_operators: ["compute_manufacturing_cvp_and_ccc"]
+    - id: "corporate_finance_strategy"
+      name: "企业战略投研、财务三表尽调与估值建模"
+      core_operators: ["compute_dcf_valuation"]
+
+  nodes:
+    - node_id: "0_privacy_and_provenance_gate"
+      role: "数据隐私与血缘合规守卫"
+      implementation: "ba_agent.compliance.privacy_guard.build_provenance_record"
+      on_violation: "HARD_ABORT_PIIComplianceError"
+
+    - node_id: "1_orchestrator"
+      role: "总控商业分析师 (Lead Multi-Industry Planner)"
+      model: "gemini-4-carbon"
+      prompt_source: "prompts/orchestrator.yaml"
+      outputs: ["industry_routing", "mece_hypothesis_tree", "execution_dag"]
+
+    - node_id: "2_code_analyst"
+      role: "数据工程与量化建模智能体 (Code-Act Modeler)"
+      model: "gemini-4-argon"
+      prompt_source: "prompts/code_analyst.yaml"
+      execution_sandbox: "ba_agent.sandbox.executor.StatefulCodeSandbox (Python 3.12 + DuckDB 2.0 + AST Guard)"
+      max_self_healing_retries: 3
+
+    - node_id: "3_market_researcher"
+      role: "市场与公开财报情报智能体 (Market Intelligence Analyst)"
+      model: "gemini-4-hydrogen"
+      prompt_source: "prompts/market_researcher.yaml"
+      tools: ["tavily_search", "tavily_extract", "akshare_public_data", "yfinance_public_filings"]
+
+    - node_id: "4_critic_auditor"
+      role: "财务勾稽与隐私合规审计官 (Critic & Privacy Auditor)"
+      model: "gemini-4-carbon"
+      calibration_model: "gemini-decision-1"
+      prompt_source: "prompts/critic_auditor.yaml"
+      audit_gates: ["accounting_closure", "unit_consistency", "statistical_significance", "zero_pii_signoff"]
+
+    - node_id: "5_report_synthesizer"
+      role: "咨询级报告合成智能体 (Consulting Report Synthesizer)"
+      model: "gemini-4-carbon"
+      prompt_source: "prompts/report_synthesizer.yaml"
+      deliverables: ["pyramid_executive_report", "interactive_charts", "excel_model", "data_provenance_table"]
+
+  edges:
+    - { from: "START", to: "0_privacy_and_provenance_gate" }
+    - { from: "0_privacy_and_provenance_gate", condition: "pii_scan_passed == true", to: "1_orchestrator" }
+    - { from: "1_orchestrator", to: "2_code_analyst" }
+    - { from: "1_orchestrator", to: "3_market_researcher" }
+    - { from: "2_code_analyst", condition: "sandbox_error and retry < 3", to: "2_code_analyst" }
+    - { from: "2_code_analyst", condition: "sandbox_success", to: "4_critic_auditor" }
+    - { from: "3_market_researcher", to: "4_critic_auditor" }
+    - { from: "4_critic_auditor", condition: "verdict == 'AUDIT_REJECTED'", to: "1_orchestrator" }
+    - { from: "4_critic_auditor", condition: "verdict == 'AUDIT_PASSED'", to: "5_report_synthesizer" }
+    - { from: "5_report_synthesizer", to: "END" }
+
+# ------------------------------------------------------------------------------
+# 第三部分：每次迭代的“双文件交付 + 工作流同步 + GitHub 归档”标准工程流水线
+# ------------------------------------------------------------------------------
+iteration_engineering_pipeline:
+  automation_entry_script: "workflows/run_iteration_pipeline.ps1"
+  d_drive_runtime_python: "D:/dev/venvs/business-analysis-agent/Scripts/python.exe"
+  per_iteration_strict_two_file_deliverables:
+    output_directory: "iterations/<version>/"
+    file_1_source_and_prompts:
+      filename_pattern: "source_and_prompts_<version>.py"
+      format: "Pure Python (.py)"
+      requirements:
+        - "将当版全量角色提示词 (prompts/*.yaml) 与仓库核心源代码 (src/ba_agent/**/*.py) 合一封存"
+        - "代码逻辑与仓库 src/ 下完全保持 100% 同步一致，绝不混入测试用例与测试记录"
+        - "剔除内部包路径耦合，保证单独取出复制到任意 Python 环境即可直接运行 (python source_and_prompts_<version>.py)"
+    file_2_test_cases_and_records:
+      filename_pattern: "test_cases_and_records_<version>.docx"
+      format: "Microsoft Word (.docx)"
+      requirements:
+        - "将当版全部测试用例说明、可复制测试源码、实测执行记录、耗时与断言结果合一封存于单个 Word 文档"
+        - "强制包含本版《数据来源、规模、获取方式与严禁未脱敏隐私数据合规审计表》"
+  pipeline_steps:
+    - step: 1
+      name: "静态代码质量与安全规范扫描"
+      command: "ruff check src tests scripts"
+    - step: 2
+      name: "仓库模块化全量单元测试与隐私红线回归验证"
+      command: "pytest -v"
+    - step: 3
+      name: "生成双文件迭代交付包 (.py 源码提示词合一文件 + .docx 测试用例与记录 Word 文件) 并同步工作流至 Gemini 目录"
+      command: "python scripts/build_iteration_bundle.py --version <version>"
+    - step: 4
+      name: "将 source_and_prompts_<version>.py 单独复制到仓库外隔离目录直接运行验证"
+      command: "Copy-Item to D:/dev/ba_agent_workspace/isolated_verify && python source_and_prompts_<version>.py"
+    - step: 5
+      name: "Git 提交并推送版本分支与 Tag 至公开 GitHub 仓库"
+      command: "git commit && git tag <version> && git push origin main --tags"

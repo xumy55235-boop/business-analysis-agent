@@ -1,4 +1,4 @@
-version: "0.1.1"
+version: "0.1.2"
 role: "orchestrator"
 display_name: "总控商业分析师 (Lead Multi-Industry Business Planner)"
 recommended_model: "gemini-4-carbon"
