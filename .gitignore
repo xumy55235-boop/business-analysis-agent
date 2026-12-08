@@ -1,0 +1,32 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Virtual Environments (Stored on D:\dev\venvs\business-analysis-agent)
+.venv/
+venv/
+ENV/
+
+# Python Bytecode & Caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Private Raw Business Data & Temporary Outputs
+data/private/
+outputs/tmp/
+*.db.wal
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

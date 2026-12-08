@@ -1,0 +1,21 @@
+name: CI Tests
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - name: Install Python 3.12 & Sync Dependencies
+        run: |
+          uv python install 3.12
+          uv sync --python 3.12
+      - name: Run Ruff & Pytest Suite
+        run: |
+          uv run ruff check src tests scripts
+          uv run pytest -v
