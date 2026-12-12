@@ -5,8 +5,8 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "0.1.2"
-updated_at: "2026-12-08"
+version: "0.2.0"
+updated_at: "2026-12-12"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
 
@@ -59,19 +59,21 @@ multi_agent_runtime_dag:
 
   nodes:
     - node_id: "0_privacy_and_provenance_gate"
-      role: "数据隐私与血缘合规守卫"
-      implementation: "ba_agent.compliance.privacy_guard.build_provenance_record"
+      role: "数据隐私与血缘合规守卫 + 多格式数据清洗对账"
+      implementation: "ba_agent.eda.data_hygiene.load_compliant_business_table + profile_and_clean_dataset"
       on_violation: "HARD_ABORT_PIIComplianceError"
 
     - node_id: "1_orchestrator"
       role: "总控商业分析师 (Lead Multi-Industry Planner)"
       model: "gemini-4-carbon"
+      implementation: "ba_agent.agents.code_act_pipeline.CodeActBusinessAgent (Stage 1)"
       prompt_source: "prompts/orchestrator.yaml"
       outputs: ["industry_routing", "mece_hypothesis_tree", "execution_dag"]
 
     - node_id: "2_code_analyst"
       role: "数据工程与量化建模智能体 (Code-Act Modeler)"
       model: "gemini-4-argon"
+      implementation: "ba_agent.agents.code_act_pipeline.CodeActBusinessAgent (Stage 2)"
       prompt_source: "prompts/code_analyst.yaml"
       execution_sandbox: "ba_agent.sandbox.executor.StatefulCodeSandbox (Python 3.12 + DuckDB 2.0 + AST Guard)"
       max_self_healing_retries: 3
@@ -142,5 +144,8 @@ iteration_engineering_pipeline:
       name: "将 source_and_prompts_<version>.py 单独复制到仓库外隔离目录直接运行验证"
       command: "Copy-Item to D:/dev/ba_agent_workspace/isolated_verify && python source_and_prompts_<version>.py"
     - step: 5
-      name: "Git 提交并推送版本分支与 Tag 至公开 GitHub 仓库"
+      name: "Git 提交并推送全量版本历史与 Tag 至公开 GitHub 仓库"
       command: "git commit && git tag <version> && git push origin main --tags"
+    - step: 6
+      name: "将当前最新版本的单次干净代码快照同步上传至课程 Gitea 私有作业库 (不保留历史多次迭代冗余)"
+      target_repo: "https://218.197.118.43:8443/course-ai-intro-2026/coursework-1025007534.git"

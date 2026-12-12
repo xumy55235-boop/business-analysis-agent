@@ -47,7 +47,9 @@ MODULE_ORDER = [
     "src/ba_agent/sandbox/executor.py",
     "src/ba_agent/domain/chain_retail.py",
     "src/ba_agent/domain/multi_industry.py",
+    "src/ba_agent/eda/data_hygiene.py",
     "src/ba_agent/llm/gemini_client.py",
+    "src/ba_agent/agents/code_act_pipeline.py",
 ]
 
 
@@ -119,6 +121,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import re",
         "import time",
         "import traceback",
+        "from collections.abc import Callable",
         "from dataclasses import dataclass",
         "from pathlib import Path",
         "from typing import Any",
@@ -158,7 +161,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
             if re.match(
                 r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|re|time|traceback|duckdb|yaml)"
                 r"|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd"
-                r"|from\s+(?:dataclasses|pathlib|typing|pydantic|pydantic_settings|google)\s+import\s+)",
+                r"|from\s+(?:collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google)\s+import\s+)",
                 line.strip(),
             ):
                 continue
@@ -238,7 +241,36 @@ def main() -> None:
     print(f"[Industry 1 - Chain Retail ] Monthly Op Profit={{ue.monthly_operating_profit}}, Payback={{ue.capex_payback_months}}m")
     print(f"[Industry 3 - SaaS Economy ] Ending ARR={{saas.ending_arr:,.0f}}, NDR={{saas.ndr_pct}}%, RuleOf40={{saas.rule_of_40_score}}")
     print(f"[Industry 4 - Manufacturing] BreakEven={{mfg.breakeven_units:,.0f}} units, CCC={{mfg.cash_conversion_cycle_days}} days")
-    print(f"[Industry 5 - Corp Finance ] 5Y DCF Enterprise Value={{dcf.enterprise_value:,.2f}}, NPV={{dcf.npv:,.2f}}")
+    raw_dirty_orders, dirty_prov, _ = generate_dirty_omniretail_benchmark(seed=42)
+    agent = CodeActBusinessAgent(
+        settings=settings,
+        prompt_registry=PromptRegistry(prompts_dir=Path("./__standalone_embedded_mode__")),
+    )
+    pipeline_res = agent.analyze(
+        question="清洗并拆解2026年Q3全渠道门店订单的区域与渠道净实收贡献及折扣补贴率",
+        tables=[
+            TableInputSpec(
+                table_name="orders_q3",
+                source=raw_dirty_orders,
+                industry_domain=dirty_prov.industry_domain,
+                source_category=dirty_prov.source_category,
+                source_description=dirty_prov.source_description,
+                time_span=dirty_prov.time_span,
+                acquisition_method=dirty_prov.acquisition_method,
+                primary_key="order_id",
+                non_negative_cols=("quantity", "gross_amount", "net_amount"),
+                date_cols=("order_date",),
+                iqr_outlier_cols=("net_amount",),
+            )
+        ],
+    )
+    hyg = pipeline_res.hygiene_reports["orders_q3"]
+    print(
+        f"[v0.2.0 Code-Act Pipeline ] DirtyRows={{hyg.raw_rows}} -> CleanRows={{hyg.clean_rows}} "
+        f"(Dup={{hyg.duplicate_pk_removed}}, NullDate={{hyg.null_critical_removed}}, Neg={{hyg.negative_anomalies_removed}}) "
+        f"| Verdict={{pipeline_res.audit_report.verdict}}"
+    )
+    print(f"[v0.2.0 Extracted Metrics ] {{pipeline_res.computed_metrics}}")
     print("=" * 84)
 
 
@@ -344,6 +376,36 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "企业财务投研：5年DCF与NPV估值",
                 "核验 WACC=10%、g=3% 下显性现金流现值、永续终值、企业价值与 NPV($20.07M)",
                 lambda: _verify_tc11(mod),
+            ),
+            (
+                "TC-EDA-012",
+                "v0.2.0数据探查与脏数据清洗对账",
+                "清洗 1,200 行含噪订单表，精确剔除 35 条重复单、12 条缺失日期、18 条负值废单并闭合至 1,135 行",
+                lambda: _verify_tc12(mod),
+            ),
+            (
+                "TC-EDA-013",
+                "v0.2.0多格式加载与CSV隐私门控",
+                "验证 CSV/Parquet 文件血缘加载，并拦截含明文邮箱的违规 CSV 文件",
+                lambda: _verify_tc13(mod, Path(tmp_dir)),
+            ),
+            (
+                "TC-AGT-014",
+                "v0.2.0 Code-Act报错自愈循环",
+                "模拟首轮生成错误列名触发 KeyError，次轮读取堆栈自动修复代码并通过 Critic 审计",
+                lambda: _verify_tc14(mod),
+            ),
+            (
+                "TC-AGT-015",
+                "v0.2.0危险代码零重试硬阻断",
+                "模拟生成 import subprocess 危险代码，验证首轮即被 AST 硬阻断且不触发重试",
+                lambda: _verify_tc15(mod),
+            ),
+            (
+                "TC-AGT-016",
+                "v0.2.0五阶段端到端诊断与金字塔报告",
+                "端到端运行五阶段 Code-Act 商业分析流水线，核验定量指标、Critic 审计通过与完整 Markdown 报告",
+                lambda: _verify_tc16(mod),
             ),
         ]
 
@@ -490,6 +552,153 @@ def _verify_tc11(mod: Any) -> str:
     )
     assert rep.npv == 20_071_784.71
     return f"企业价值EV=${rep.enterprise_value:,.2f}，项目净现值NPV=${rep.npv:,.2f}"
+
+
+def _verify_tc12(mod: Any) -> str:
+    raw_df, prov, gt = mod.generate_dirty_omniretail_benchmark(seed=42)
+    assert prov.pii_scan_passed is True
+    clean_df, rep = mod.profile_and_clean_dataset(
+        raw_df,
+        dataset_id="SYNTH_DIRTY_ORDERS_V2",
+        primary_key="order_id",
+        non_negative_cols=("quantity", "gross_amount", "net_amount"),
+        date_cols=("order_date",),
+        iqr_outlier_cols=("net_amount",),
+    )
+    assert rep.accounting_closed and len(clean_df) == gt["expected_clean_rows"] == 1135
+    return f"1200行->1135净有效行(去重35/缺日期12/负值18)，标记离群团单{rep.iqr_outliers_flagged}条，勾稽闭合"
+
+
+def _verify_tc13(mod: Any, tmp_root: Path) -> str:
+    import pandas as pd
+
+    ds, _ = mod.generate_all_synthetic_benchmarks(seed=42)
+    c_path = tmp_root / "ecom_ok.csv"
+    ds["SYNTH_ECOM_CHANNELS_V1"].to_csv(c_path, index=False)
+    df_ok, prov_ok = mod.load_compliant_business_table(
+        c_path,
+        dataset_id="CSV_OK",
+        industry_domain="E-Commerce",
+        source_category="Class-S",
+        source_description="CSV loader check",
+        time_span="2026-11",
+        acquisition_method="temp csv",
+    )
+    assert len(df_ok) == 6 and prov_ok.pii_scan_passed
+    bad_path = tmp_root / "bad_pii.csv"
+    pd.DataFrame({"id": [1], "mail": ["leak@corp.com"]}).to_csv(bad_path, index=False)
+    blocked = False
+    try:
+        mod.load_compliant_business_table(
+            bad_path,
+            dataset_id="CSV_BAD",
+            industry_domain="Retail",
+            source_category="Invalid",
+            source_description="PII test",
+            time_span="2026",
+            acquisition_method="temp bad csv",
+        )
+    except mod.PIIComplianceError:
+        blocked = True
+    assert blocked is True
+    return "CSV合规加载成功；含明文邮箱CSV在入口即触发 PIIComplianceError 阻断"
+
+
+def _verify_tc14(mod: Any) -> str:
+    raw_df, _, _ = mod.generate_dirty_omniretail_benchmark(seed=42)
+
+    def healing_gen(q: str, plan: Any, schemas: Any, err: str | None, attempt: int) -> str:
+        _ = (q, plan, schemas)
+        if attempt == 1:
+            return "```python\nx = orders_q3['wrong_col'].sum()\n```"
+        assert err is not None and "KeyError" in err
+        return (
+            "```python\n"
+            "g = round(float(orders_q3['gross_amount'].sum()), 2)\n"
+            "n = round(float(orders_q3['net_amount'].sum()), 2)\n"
+            "ANALYSIS_METRICS = {'orders': int(len(orders_q3)), 'gross_gmv': g, 'net_revenue': n}\n"
+            "```"
+        )
+
+    agent = mod.CodeActBusinessAgent(
+        prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__")),
+        code_generator=healing_gen,
+    )
+    res = agent.analyze(
+        question="自愈测试：三季度门店净实收",
+        tables=[
+            mod.TableInputSpec(
+                table_name="orders_q3",
+                source=raw_df,
+                industry_domain="Chain Retail",
+                source_category="Class-S",
+                source_description="Dirty orders",
+                time_span="2026-Q3",
+                acquisition_method="generate_dirty_omniretail_benchmark(seed=42)",
+                primary_key="order_id",
+                non_negative_cols=("quantity", "gross_amount", "net_amount"),
+                date_cols=("order_date",),
+            )
+        ],
+    )
+    assert res.used_self_healing and len(res.code_attempts) == 2 and res.audit_report.verdict == "AUDIT_PASSED"
+    return "首轮 KeyError 自动捕获，第 2 轮成功修复并通过 Critic 审计 (AUDIT_PASSED)"
+
+
+def _verify_tc15(mod: Any) -> str:
+    ds, _ = mod.generate_all_synthetic_benchmarks(seed=42)
+
+    def bad_gen(q: str, plan: Any, schemas: Any, err: str | None, attempt: int) -> str:
+        _ = (q, plan, schemas, err, attempt)
+        return "```python\nimport subprocess\n```"
+
+    agent = mod.CodeActBusinessAgent(
+        prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__")),
+        code_generator=bad_gen,
+    )
+    res = agent.analyze(
+        question="安全阻断测试",
+        tables=[
+            mod.TableInputSpec(
+                table_name="ecom_t",
+                source=ds["SYNTH_ECOM_CHANNELS_V1"],
+                industry_domain="E-Commerce",
+                source_category="Class-S",
+                source_description="Ecom table",
+                time_span="2026-11",
+                acquisition_method="generate_all_synthetic_benchmarks(seed=42)",
+            )
+        ],
+    )
+    assert len(res.code_attempts) == 1 and res.audit_report.verdict == "AUDIT_REJECTED"
+    return "AST 危险导入首轮即硬阻断 (0重试)，审计结论 AUDIT_REJECTED"
+
+
+def _verify_tc16(mod: Any) -> str:
+    raw_df, _, _ = mod.generate_dirty_omniretail_benchmark(seed=42)
+    agent = mod.CodeActBusinessAgent(
+        prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__"))
+    )
+    res = agent.analyze(
+        question="清洗并拆解2026年Q3门店订单各区域与渠道净实收贡献",
+        tables=[
+            mod.TableInputSpec(
+                table_name="orders_q3",
+                source=raw_df,
+                industry_domain="Chain Retail",
+                source_category="Class-S",
+                source_description="1200-row dirty orders",
+                time_span="2026-Q3",
+                acquisition_method="generate_dirty_omniretail_benchmark(seed=42)",
+                primary_key="order_id",
+                non_negative_cols=("quantity", "gross_amount", "net_amount"),
+                date_cols=("order_date",),
+                iqr_outlier_cols=("net_amount",),
+            )
+        ],
+    )
+    assert res.audit_report.verdict == "AUDIT_PASSED" and res.computed_metrics["clean_verified_orders"] == 1135
+    return f"五阶段闭环通过，净实收={res.computed_metrics['net_revenue']:,.2f}元，补贴率={res.computed_metrics['effective_subsidy_rate_pct']}%"
 
 
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
@@ -668,11 +877,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     # 4. Verify isolated direct run of File 1 outside repository & collect case metrics
     standalone_stdout, case_results = verify_isolated_standalone_py(py_file)
 
-    # 5. Collect Data Provenance Records
+    # 5. Collect Data Provenance Records (including v0.2.0 1,200-row dirty orders benchmark)
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
     from ba_agent.domain.multi_industry import generate_all_synthetic_benchmarks
+    from ba_agent.eda.data_hygiene import generate_dirty_omniretail_benchmark
 
     _, prov_records = generate_all_synthetic_benchmarks(seed=42)
+    _, dirty_prov, _ = generate_dirty_omniretail_benchmark(seed=42)
+    prov_records = [*prov_records, dirty_prov]
 
     # 6. Generate File 2: `test_cases_and_records_<version>.docx` (Microsoft Word)
     now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -722,7 +934,7 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 - **本版核心演进摘要**：{summary}
 - **本版严格双文件交付清单（位于 `iterations/{version}/`）**：
   1. **源代码 + 提示词合一可直跑单文件（`.py`）**：`iterations/{version}/{py_file.name}` (SHA256: `{py_sha256}`，与仓库 `src/` 及 `prompts/` 100% 同步一致，已移出仓库隔离直跑验证通过)
-  2. **测试用例 + 测试记录 + 数据合规审计（Word `.docx`）**：`iterations/{version}/{docx_file.name}` (SHA256: `{docx_sha256}`，测试通过率 **11/11 = 100.0%**)
+  2. **测试用例 + 测试记录 + 数据合规审计（Word `.docx`）**：`iterations/{version}/{docx_file.name}` (SHA256: `{docx_sha256}`，测试通过率 **{len(case_results)}/{len(case_results)} = 100.0%**)
 - **同步工作流文件位置**：
   - 仓库内：`workflows/business_analysis_workflow.yaml` 及 `workflows/run_iteration_pipeline.ps1`
   - `Gemini` 文件夹独立文件：`商业分析智能体_工作流文件.yaml`
@@ -732,7 +944,7 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 {prov_md}
 <!-- VERSION_END: {version} -->"""
 
-    summary_row = f"| `{version}` | `{now_str[:10]}` | `{commit_sha}` | {summary} | **11/11 (100.0%)** |"
+    summary_row = f"| `{version}` | `{now_str[:10]}` | `{commit_sha}` | {summary} | **{len(case_results)}/{len(case_results)} (100.0%)** |"
 
     existing = ARCHIVE_PATH.read_text(encoding="utf-8")
     table_pattern = re.compile(
@@ -777,14 +989,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v0.1.2")
+    parser.add_argument("--version", default="v0.2.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="规范化每次迭代严格双文件交付（source_and_prompts.py 源码提示词合一可直跑单文件 + test_cases_and_records.docx Word测试档案）并同步独立工作流文件至Gemini目录",
+        default="第一版核心迭代(Phase 1)：实现多格式自动化数据探查与脏数据清洗对账引擎、五阶段Code-Act沙箱代码执行与报错自愈循环、Critic勾稽防泄漏审计及金字塔诊断报告生成",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

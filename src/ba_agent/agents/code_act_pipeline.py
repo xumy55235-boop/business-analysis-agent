@@ -1,0 +1,624 @@
+"""Five-Stage Code-Act Business Analysis Pipeline with Self-Healing & Critic Audit.
+
+Stages:
+0. Zero-PII & Data Provenance Gate (`load_compliant_business_table`)
+1. Automated Data Hygiene & Lead Planner (`profile_and_clean_dataset` + `AnalysisPlan`)
+2. Code-Act Analyst + Stateful DuckDB/Python Sandbox + Self-Healing Retry Loop
+3. Critic Numerical Reconciliation & Output Privacy Auditor
+4. Pyramid-Principle Consulting Report Synthesizer
+"""
+
+import math
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from ba_agent.compliance.privacy_guard import (
+    PII_VALUE_PATTERNS,
+    DataProvenanceRecord,
+)
+from ba_agent.config import AgentSettings
+from ba_agent.eda.data_hygiene import (
+    DataHygieneReport,
+    load_compliant_business_table,
+    profile_and_clean_dataset,
+)
+from ba_agent.llm.gemini_client import GeminiInteractionsClient
+from ba_agent.prompts.loader import PromptRegistry
+from ba_agent.sandbox.executor import StatefulCodeSandbox
+
+CODE_BLOCK_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class TableInputSpec:
+    """Input dataset wrapper carrying mandatory provenance metadata and hygiene rules."""
+
+    table_name: str
+    source: pd.DataFrame | str | Path
+    industry_domain: str
+    source_category: str
+    source_description: str
+    time_span: str
+    acquisition_method: str
+    primary_key: str | None = None
+    critical_not_null_cols: tuple[str, ...] = ()
+    non_negative_cols: tuple[str, ...] = ()
+    date_cols: tuple[str, ...] = ()
+    iqr_outlier_cols: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class AnalysisPlan:
+    """Structured MECE plan produced by the Orchestrator stage."""
+
+    question: str
+    industry_domain: str
+    hypotheses: list[str]
+    target_tables: list[str]
+
+
+@dataclass(frozen=True)
+class CodeActAttemptRecord:
+    """Execution trace of a single Code-Act generation and sandbox run attempt."""
+
+    attempt: int
+    code: str
+    success: bool
+    stdout: str
+    error_type: str | None
+    traceback_excerpt: str | None
+    elapsed_ms: float
+
+
+@dataclass(frozen=True)
+class CriticAuditReport:
+    """Independent audit verdict produced by the Critic & Privacy Auditor stage."""
+
+    verdict: str
+    zero_pii_passed: bool
+    accounting_closed: bool
+    metrics_verified: int
+    checks_passed: list[str]
+    issues: list[str]
+
+
+@dataclass(frozen=True)
+class AgentPipelineResult:
+    """Complete deliverable bundle returned by `CodeActBusinessAgent.analyze()`."""
+
+    version: str
+    plan: AnalysisPlan
+    provenance_records: list[DataProvenanceRecord]
+    hygiene_reports: dict[str, DataHygieneReport]
+    code_attempts: list[CodeActAttemptRecord]
+    computed_metrics: dict[str, Any]
+    audit_report: CriticAuditReport
+    executive_report_markdown: str
+    used_self_healing: bool
+
+
+CodeGeneratorFn = Callable[
+    [str, AnalysisPlan, dict[str, list[str]], str | None, int],
+    str,
+]
+
+
+def extract_python_code(raw_response: str) -> str:
+    """Extract executable Python source from Markdown code fences or raw response."""
+    match = CODE_BLOCK_RE.search(raw_response)
+    if match:
+        return match.group(1).strip()
+    return raw_response.strip()
+
+
+def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> str:
+    """Classify business problem into one of the five core industry domains."""
+    all_cols = {c.lower() for cols in schemas.values() for c in cols}
+    q_lower = question.lower()
+
+    if {"cups_curr", "tenure_months"} <= all_cols or any(
+        k in q_lower for k in ("门店", "杯量", "同店", "sssg", "零售", "store")
+    ):
+        return "chain_retail_fb"
+    if {"impressions", "ad_spend", "return_rate"} <= all_cols or any(
+        k in q_lower for k in ("roas", "投流", "退货率", "电商", "直播", "channel")
+    ):
+        return "ecommerce_omnichannel"
+    if {"starting_mrr", "expansion_mrr"} <= all_cols or any(
+        k in q_lower for k in ("saas", "arr", "mrr", "ndr", "订阅")
+    ):
+        return "saas_subscription"
+    if any(k in q_lower for k in ("产线", "制造业", "量本利", "库存周转", "cvp", "ccc")):
+        return "manufacturing_supply_chain"
+    if any(k in q_lower for k in ("dcf", "npv", "估值", "折现", "财报")):
+        return "corporate_finance_strategy"
+    return "omnichannel_operations_general"
+
+
+def build_default_mece_hypotheses(industry: str) -> list[str]:
+    """Generate structured MECE analytical hypotheses tailored to the detected industry."""
+    mapping = {
+        "chain_retail_fb": [
+            "H1 (数据质量与口径): 原始流水是否存在重复单、异常负金额废单或未满12个月新店混入同店口径？",
+            "H2 (量价与区域归因): 核心营收与毛利波动是由单店杯量/单量变化驱动，还是由折扣补贴导致的实收ASP下滑驱动？",
+            "H3 (渠道与离群结构): 小程序自提、外卖与堂食渠道的净实收贡献及大额团单离群占比如何分布？",
+        ],
+        "ecommerce_omnichannel": [
+            "H1 (漏斗转化效率): 各投放渠道从曝光到点击(CTR)再到下单(CVR)的转化瓶颈位于哪一环？",
+            "H2 (退货侵蚀效应): 高毛ROAS渠道（如短视频直播）在扣除退货率与商品成本后，净实收ROAS与净边际贡献是否为正？",
+        ],
+        "saas_subscription": [
+            "H1 (经常性收入留存): 存量客户增购(Expansion)能否覆盖流失(Churn)，NDR是否维持在100%健康线以上？",
+            "H2 (客户分层结构): 不同订阅等级(Pro/Enterprise/Strategic)的MRR贡献集中度与流失风险如何？",
+        ],
+    }
+    return mapping.get(
+        industry,
+        [
+            "H1 (数据治理核验): 剔除重复主键、缺失日期与负值废单后，有效样本留存率与勾稽关系是否闭合？",
+            "H2 (核心指标拆解): 核心经营规模、均值/中位数分布、Top区域/渠道贡献度及离群值影响有多大？",
+        ],
+    )
+
+
+def synthesize_deterministic_analysis_code(
+    question: str,
+    plan: AnalysisPlan,
+    schemas: dict[str, list[str]],
+    error_feedback: str | None,
+    attempt: int,
+) -> str:
+    """Built-in deterministic Code-Act Python+DuckDB code synthesizer (offline & fallback mode)."""
+    _ = (question, error_feedback, attempt)
+    primary_table = plan.target_tables[0]
+    cols = set(schemas[primary_table])
+
+    if {"gross_gmv", "return_rate", "ad_spend", "cogs_ratio"} <= cols:
+        return f'''```python
+df_q = duckdb_conn.execute("""
+    SELECT
+        channel,
+        gross_gmv,
+        ROUND(gross_gmv * (1.0 - return_rate), 2) AS net_revenue,
+        ad_spend,
+        ROUND(gross_gmv / NULLIF(ad_spend, 0), 2) AS gross_roas,
+        ROUND((gross_gmv * (1.0 - return_rate)) / NULLIF(ad_spend, 0), 2) AS net_roas,
+        ROUND((gross_gmv * (1.0 - return_rate)) * (1.0 - cogs_ratio) - ad_spend, 2) AS net_profit
+    FROM {primary_table}
+    ORDER BY net_profit DESC
+""").df()
+total_gross = round(float(df_q["gross_gmv"].sum()), 2)
+total_net = round(float(df_q["net_revenue"].sum()), 2)
+total_spend = round(float(df_q["ad_spend"].sum()), 2)
+total_profit = round(float(df_q["net_profit"].sum()), 2)
+top_channel = str(df_q.iloc[0]["channel"])
+ANALYSIS_METRICS = {{
+    "evaluated_channels": int(len(df_q)),
+    "gross_gmv": total_gross,
+    "net_revenue": total_net,
+    "total_ad_spend": total_spend,
+    "overall_net_roas": round(total_net / total_spend, 2),
+    "total_net_contribution_profit": total_profit,
+    "top_profit_channel": top_channel,
+}}
+print(df_q.to_string(index=False))
+```'''
+
+    if {"gross_amount", "net_amount", "quantity", "region", "channel"} <= cols:
+        return f'''```python
+summary_df = duckdb_conn.execute("""
+    SELECT
+        region,
+        COUNT(*) AS clean_order_count,
+        SUM(quantity) AS total_units,
+        ROUND(SUM(gross_amount), 2) AS gross_gmv,
+        ROUND(SUM(net_amount), 2) AS net_revenue,
+        ROUND(AVG(net_amount), 2) AS avg_order_net,
+        SUM(CASE WHEN is_iqr_outlier THEN 1 ELSE 0 END) AS outlier_orders
+    FROM {primary_table}
+    GROUP BY region
+    ORDER BY net_revenue DESC
+""").df()
+
+channel_df = duckdb_conn.execute("""
+    SELECT
+        channel,
+        COUNT(*) AS orders,
+        ROUND(SUM(net_amount), 2) AS net_revenue
+    FROM {primary_table}
+    GROUP BY channel
+    ORDER BY net_revenue DESC
+""").df()
+
+gross_total = round(float(summary_df["gross_gmv"].sum()), 2)
+net_total = round(float(summary_df["net_revenue"].sum()), 2)
+discount_rate_pct = round((1.0 - net_total / gross_total) * 100.0, 2)
+ANALYSIS_METRICS = {{
+    "clean_verified_orders": int(summary_df["clean_order_count"].sum()),
+    "total_units_sold": int(summary_df["total_units"].sum()),
+    "gross_gmv": gross_total,
+    "net_revenue": net_total,
+    "effective_subsidy_rate_pct": discount_rate_pct,
+    "top_revenue_region": str(summary_df.iloc[0]["region"]),
+    "top_revenue_channel": str(channel_df.iloc[0]["channel"]),
+    "flagged_iqr_group_orders": int(summary_df["outlier_orders"].sum()),
+}}
+print("=== Regional Net Revenue Attribution ===")
+print(summary_df.to_string(index=False))
+print("\\n=== Channel Mix Breakdown ===")
+print(channel_df.to_string(index=False))
+```'''
+
+    # Generic cross-industry quantitative profiler via DuckDB + Pandas
+    return f'''```python
+df_target = {primary_table}
+row_cnt = int(len(df_target))
+num_cols = list(df_target.select_dtypes(include="number").columns)
+ANALYSIS_METRICS = {{"verified_row_count": row_cnt, "numeric_column_count": len(num_cols)}}
+for col_name in num_cols[:5]:
+    ANALYSIS_METRICS[f"sum_{{col_name}}"] = round(float(df_target[col_name].sum()), 2)
+    ANALYSIS_METRICS[f"mean_{{col_name}}"] = round(float(df_target[col_name].mean()), 2)
+print(df_target.describe().round(2).to_string())
+```'''
+
+
+class CodeActBusinessAgent:
+    """End-to-end Code-Act Business Analysis Multi-Agent Engine (v0.2.0)."""
+
+    def __init__(
+        self,
+        settings: AgentSettings | None = None,
+        prompt_registry: PromptRegistry | None = None,
+        code_generator: CodeGeneratorFn | None = None,
+    ) -> None:
+        self.settings = settings or AgentSettings()
+        self.prompts = (prompt_registry or PromptRegistry()).load_all()
+        self._custom_code_generator = code_generator
+        self._gemini_client: GeminiInteractionsClient | None = None
+        if self.settings.gemini_api_key and self._custom_code_generator is None:
+            self._gemini_client = GeminiInteractionsClient(self.settings)
+
+    def _generate_analysis_code(
+        self,
+        *,
+        question: str,
+        plan: AnalysisPlan,
+        schemas: dict[str, list[str]],
+        error_feedback: str | None,
+        attempt: int,
+    ) -> str:
+        if self._custom_code_generator is not None:
+            raw = self._custom_code_generator(question, plan, schemas, error_feedback, attempt)
+            return extract_python_code(raw)
+
+        if self._gemini_client is not None:
+            schema_desc = "\n".join(
+                f"- Table `{t}` (also DuckDB view `{t}`): columns={cols}"
+                for t, cols in schemas.items()
+            )
+            retry_block = ""
+            if error_feedback:
+                retry_block = (
+                    f"\n[SELF-HEALING RETRY #{attempt}] Previous code failed with error:\n"
+                    f"{error_feedback}\nFix the root cause and output corrected Python code.\n"
+                )
+            user_prompt = (
+                f"Business Question: {question}\n"
+                f"Detected Industry: {plan.industry_domain}\n"
+                f"Available Clean DataFrames & DuckDB Views:\n{schema_desc}\n"
+                "Requirements:\n"
+                "1. Use `duckdb_conn.execute(...)` and/or Pandas on the pre-loaded table variables.\n"
+                "2. Store all key numerical conclusions in a dict named `ANALYSIS_METRICS`.\n"
+                "3. Print clear summary tables to stdout.\n"
+                "4. Return ONLY a single ```python ... ``` block.\n"
+                f"{retry_block}"
+            )
+            turn = self._gemini_client.interact(
+                prompt=user_prompt,
+                system_instruction=self.prompts["code_analyst"].system_instruction,
+                model=self.settings.gemini_coder_model,
+            )
+            return extract_python_code(turn.output_text)
+
+        raw_fallback = synthesize_deterministic_analysis_code(
+            question, plan, schemas, error_feedback, attempt
+        )
+        return extract_python_code(raw_fallback)
+
+    def _run_critic_audit(
+        self,
+        *,
+        provenance_records: list[DataProvenanceRecord],
+        hygiene_reports: dict[str, DataHygieneReport],
+        code_attempts: list[CodeActAttemptRecord],
+        computed_metrics: dict[str, Any],
+    ) -> CriticAuditReport:
+        checks_passed: list[str] = []
+        issues: list[str] = []
+
+        # 1. Input Zero-PII & Provenance verification
+        zero_pii_ok = all(r.pii_scan_passed for r in provenance_records)
+        if zero_pii_ok:
+            checks_passed.append(
+                f"输入数据血缘与 Zero-PII 扫描通过（共 {len(provenance_records)} 张表）"
+            )
+        else:
+            issues.append("存在未通过 Zero-PII 隐私扫描的数据集")
+
+        # 2. Output stdout & metrics Zero-PII leak check
+        combined_text = "\n".join(a.stdout for a in code_attempts) + "\n" + repr(computed_metrics)
+        for pii_name, pattern in PII_VALUE_PATTERNS:
+            if pattern.search(combined_text):
+                zero_pii_ok = False
+                issues.append(f"输出内容检测到疑似未脱敏隐私模式: {pii_name}")
+
+        if zero_pii_ok:
+            checks_passed.append("沙箱输出与指标字典二次隐私扫描通过（0 敏感明文泄露）")
+
+        # 3. Data hygiene row-accounting closure check
+        hygiene_closed = all(h.accounting_closed for h in hygiene_reports.values())
+        if hygiene_closed:
+            checks_passed.append("数据清洗行数勾稽核验闭合（原始行数 - 剔除异常项 == 净有效行数）")
+        else:
+            issues.append("数据清洗前后行数勾稽不闭合")
+
+        # 4. Sandbox execution & numerical validity check
+        if not code_attempts or not code_attempts[-1].success:
+            issues.append("沙箱代码执行未成功，严禁在无代码执行结果下生成定量结论")
+        else:
+            checks_passed.append(
+                f"沙箱代码执行成功（共执行 {len(code_attempts)} 轮，耗时 {code_attempts[-1].elapsed_ms:.2f} ms）"
+            )
+
+        if not computed_metrics:
+            issues.append("未产出结构化定量指标字典 ANALYSIS_METRICS")
+        else:
+            nan_keys = [
+                k
+                for k, v in computed_metrics.items()
+                if isinstance(v, float) and (math.isnan(v) or math.isinf(v))
+            ]
+            if nan_keys:
+                issues.append(f"定量指标包含非法 NaN/Inf 数值: {nan_keys}")
+            else:
+                checks_passed.append(
+                    f"全部 {len(computed_metrics)} 项定量指标均为有限实测值（零 NaN/Inf）"
+                )
+
+        # 5. Domain revenue reconciliation check
+        if "gross_gmv" in computed_metrics and "net_revenue" in computed_metrics:
+            gross_val = float(computed_metrics["gross_gmv"])
+            net_val = float(computed_metrics["net_revenue"])
+            if gross_val + 1e-6 >= net_val:
+                checks_passed.append(
+                    f"商业营收口径勾稽通过（毛 GMV {gross_val:,.2f} >= 净实收 {net_val:,.2f}）"
+                )
+            else:
+                hygiene_closed = False
+                issues.append(f"净实收 ({net_val}) 异常大于毛 GMV ({gross_val})，口径矛盾")
+
+        verdict = "AUDIT_PASSED" if not issues else "AUDIT_REJECTED"
+        return CriticAuditReport(
+            verdict=verdict,
+            zero_pii_passed=zero_pii_ok,
+            accounting_closed=hygiene_closed and not issues,
+            metrics_verified=len(computed_metrics),
+            checks_passed=checks_passed,
+            issues=issues,
+        )
+
+    def _synthesize_markdown_report(
+        self,
+        *,
+        plan: AnalysisPlan,
+        provenance_records: list[DataProvenanceRecord],
+        hygiene_reports: dict[str, DataHygieneReport],
+        code_attempts: list[CodeActAttemptRecord],
+        computed_metrics: dict[str, Any],
+        audit_report: CriticAuditReport,
+        used_self_healing: bool,
+    ) -> str:
+        lines: list[str] = [
+            f"# 综合性商业分析诊断报告（行业域：`{plan.industry_domain}`）",
+            "",
+            f"> **分析命题**：{plan.question}  ",
+            f"> **质检审计状态**：`{audit_report.verdict}` | **代码自愈触发**：`{'是' if used_self_healing else '否（一次通过）'}`",
+            "",
+            "## 一、 核心执行结论（Executive Summary）",
+        ]
+        for k, v in computed_metrics.items():
+            val_str = f"{v:,.2f}" if isinstance(v, float) else str(v)
+            lines.append(f"- **`{k}`**：`{val_str}`")
+
+        lines.extend(["", "## 二、 MECE 分析假设树（Hypothesis Tree）"])
+        for h in plan.hypotheses:
+            lines.append(f"- {h}")
+
+        lines.extend(
+            [
+                "",
+                "## 三、 自动化数据体检与清洗对账明细（Data Hygiene Reconciliation）",
+                "| 数据表标识 | 原始行数 | 重复主键剔除 | 关键缺失剔除 | 负值异常剔除 | 净有效行数 | 有效留存率 | IQR离群标记 | 勾稽闭合 |",
+                "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+            ]
+        )
+        for t_name, h_rep in hygiene_reports.items():
+            closed_badge = "✅ 闭合" if h_rep.accounting_closed else "❌ 异常"
+            lines.append(
+                f"| `{t_name}` | {h_rep.raw_rows} | {h_rep.duplicate_pk_removed} | "
+                f"{h_rep.null_critical_removed} | {h_rep.negative_anomalies_removed} | "
+                f"**{h_rep.clean_rows}** | {h_rep.retention_rate_pct}% | "
+                f"{h_rep.iqr_outliers_flagged} | {closed_badge} |"
+            )
+
+        if code_attempts and code_attempts[-1].stdout.strip():
+            lines.extend(
+                [
+                    "",
+                    "## 四、 沙箱 SQL/Python 实测归因结果表",
+                    "```text",
+                    code_attempts[-1].stdout.strip(),
+                    "```",
+                ]
+            )
+
+        lines.extend(["", "## 五、 Critic 独立审计与勾稽核验清单"])
+        for chk in audit_report.checks_passed:
+            lines.append(f"- ✅ {chk}")
+        for iss in audit_report.issues:
+            lines.append(f"- ❌ {iss}")
+
+        lines.extend(
+            [
+                "",
+                "## 六、 数据来源、规模、获取方式与 Zero-PII 合规声明",
+                "| 数据集标识 | 行业场景 | 数据来源类别 | 规模 (行列 / 时间窗口 / 内存) | 获取方式 | PII 隐私扫描 |",
+                "| :--- | :--- | :--- | :--- | :--- | :---: |",
+            ]
+        )
+        for rec in provenance_records:
+            pii_badge = "✅ 0 PII (PASS)" if rec.pii_scan_passed else "❌ BLOCKED"
+            lines.append(
+                f"| `{rec.dataset_id}` | {rec.industry_domain} | {rec.source_category} | "
+                f"{rec.row_count}行×{rec.column_count}列 / {rec.time_span} / {rec.memory_bytes}B | "
+                f"`{rec.acquisition_method}` | {pii_badge} |"
+            )
+
+        return "\n".join(lines)
+
+    def analyze(
+        self,
+        *,
+        question: str,
+        tables: list[TableInputSpec],
+    ) -> AgentPipelineResult:
+        """Execute full 5-stage Code-Act analysis pipeline over one or more business tables."""
+        if not tables:
+            raise ValueError("At least one TableInputSpec is required for analysis.")
+
+        provenance_records: list[DataProvenanceRecord] = []
+        hygiene_reports: dict[str, DataHygieneReport] = {}
+        schemas: dict[str, list[str]] = {}
+
+        sandbox = StatefulCodeSandbox()
+        try:
+            # Stage 0 & Stage 1a: Zero-PII ingestion + Automated Data Hygiene + DuckDB registration
+            for spec in tables:
+                raw_df, prov = load_compliant_business_table(
+                    spec.source,
+                    dataset_id=spec.table_name,
+                    industry_domain=spec.industry_domain,
+                    source_category=spec.source_category,
+                    source_description=spec.source_description,
+                    time_span=spec.time_span,
+                    acquisition_method=spec.acquisition_method,
+                )
+                provenance_records.append(prov)
+
+                clean_df, hygiene = profile_and_clean_dataset(
+                    raw_df,
+                    dataset_id=spec.table_name,
+                    primary_key=spec.primary_key,
+                    critical_not_null_cols=spec.critical_not_null_cols,
+                    non_negative_cols=spec.non_negative_cols,
+                    date_cols=spec.date_cols,
+                    iqr_outlier_cols=spec.iqr_outlier_cols,
+                )
+                hygiene_reports[spec.table_name] = hygiene
+                schemas[spec.table_name] = [str(c) for c in clean_df.columns]
+
+                sandbox.namespace[f"{spec.table_name}_raw"] = raw_df
+                sandbox.namespace[spec.table_name] = clean_df
+                sandbox.duckdb_conn.register(spec.table_name, clean_df)
+
+            # Stage 1b: Lead Planner / Orchestrator
+            industry = classify_industry_domain(question, schemas)
+            plan = AnalysisPlan(
+                question=question,
+                industry_domain=industry,
+                hypotheses=build_default_mece_hypotheses(industry),
+                target_tables=[t.table_name for t in tables],
+            )
+
+            # Stage 2: Code-Act Generation & Self-Healing Sandbox Execution Loop
+            code_attempts: list[CodeActAttemptRecord] = []
+            error_feedback: str | None = None
+
+            for attempt_idx in range(1, self.settings.max_code_retries + 1):
+                code = self._generate_analysis_code(
+                    question=question,
+                    plan=plan,
+                    schemas=schemas,
+                    error_feedback=error_feedback,
+                    attempt=attempt_idx,
+                )
+                exec_res = sandbox.execute(code)
+                tb_excerpt = (
+                    exec_res.traceback_text[-600:] if exec_res.traceback_text else None
+                )
+                code_attempts.append(
+                    CodeActAttemptRecord(
+                        attempt=attempt_idx,
+                        code=code,
+                        success=exec_res.success,
+                        stdout=exec_res.stdout,
+                        error_type=exec_res.error_type,
+                        traceback_excerpt=tb_excerpt,
+                        elapsed_ms=exec_res.elapsed_ms,
+                    )
+                )
+
+                if exec_res.success:
+                    break
+
+                # Never retry AST security violations — immediately terminate loop
+                if exec_res.error_type == "SandboxSecurityError":
+                    break
+
+                error_feedback = (
+                    f"ErrorType: {exec_res.error_type}\n"
+                    f"Traceback:\n{tb_excerpt}\n"
+                    f"Available Table Columns: {schemas}"
+                )
+
+            raw_metrics = sandbox.namespace.get("ANALYSIS_METRICS", {})
+            computed_metrics = dict(raw_metrics) if isinstance(raw_metrics, dict) else {}
+            used_self_healing = len(code_attempts) > 1 and code_attempts[-1].success
+
+            # Stage 3: Critic & Privacy Auditor
+            audit_report = self._run_critic_audit(
+                provenance_records=provenance_records,
+                hygiene_reports=hygiene_reports,
+                code_attempts=code_attempts,
+                computed_metrics=computed_metrics,
+            )
+
+            # Stage 4: Consulting Report Synthesizer
+            report_md = self._synthesize_markdown_report(
+                plan=plan,
+                provenance_records=provenance_records,
+                hygiene_reports=hygiene_reports,
+                code_attempts=code_attempts,
+                computed_metrics=computed_metrics,
+                audit_report=audit_report,
+                used_self_healing=used_self_healing,
+            )
+
+            return AgentPipelineResult(
+                version="0.2.0",
+                plan=plan,
+                provenance_records=provenance_records,
+                hygiene_reports=hygiene_reports,
+                code_attempts=code_attempts,
+                computed_metrics=computed_metrics,
+                audit_report=audit_report,
+                executive_report_markdown=report_md,
+                used_self_healing=used_self_healing,
+            )
+        finally:
+            sandbox.close()

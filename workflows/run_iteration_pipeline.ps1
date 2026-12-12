@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v0.1.2",
-    [string]$Summary = "规范化每次迭代严格双文件交付（source_and_prompts.py 源码提示词合一可直跑单文件 + test_cases_and_records.docx Word测试档案）并同步独立工作流文件至Gemini目录"
+    [string]$Version = "v0.2.0",
+    [string]$Summary = "第一版核心迭代(Phase 1)：实现多格式自动化数据探查与脏数据清洗对账引擎、五阶段Code-Act沙箱代码执行与报错自愈循环、Critic勾稽防泄漏审计及金字塔诊断报告生成"
 )
 
 $ErrorActionPreference = "Stop"

@@ -1,4 +1,4 @@
-version: "0.1.2"
+version: "0.2.0"
 role: "critic_auditor"
 display_name: "质检与合规审计智能体 (Critic, Numerical & Privacy Auditor)"
 recommended_model: "gemini-4-carbon"
