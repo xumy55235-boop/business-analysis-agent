@@ -45,8 +45,8 @@
 
 ```powershell
 # 方式一：将单文件取出在任意目录直接运行（源码 + 提示词合一即拷即跑）
-D:\dev\venvs\business-analysis-agent\Scripts\python.exe iterations\v0.1.2\source_and_prompts_v0.1.2.py
+D:\dev\venvs\business-analysis-agent\Scripts\python.exe iterations\v0.2.0\source_and_prompts_v0.2.0.py
 
 # 方式二：运行完整迭代工作流流水线（Ruff + Pytest + 双文件生成 + 隔离直跑验证 + 工作流同步）
-powershell -ExecutionPolicy Bypass -File workflows\run_iteration_pipeline.ps1 -Version v0.1.2
+powershell -ExecutionPolicy Bypass -File workflows\run_iteration_pipeline.ps1 -Version v0.2.0
 ```

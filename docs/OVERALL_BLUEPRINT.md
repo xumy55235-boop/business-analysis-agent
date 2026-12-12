@@ -87,9 +87,10 @@ Gemini/                                       # 您的外层工作根目录
     │   ├── run_iteration_pipeline.ps1        # 一键规范扫描、Pytest、双文件生成与隔离直跑验证脚本
     │   └── github_ci_workflow.yml            # GitHub Actions 持续集成工作流模板
     ├── iterations/                           # ★ 按版本号独立封存的“严格双文件”目录
-    │   └── v0.1.2/
-    │       ├── source_and_prompts_v0.1.2.py          # ★【文件 1：源码+提示词合一 .py】与仓库代码 100% 一致，取出可在任意 Python 环境直接运行！
-    │       └── test_cases_and_records_v0.1.2.docx    # ★【文件 2：测试用例+测试记录 .docx】原生 Word 文档（含数据来源/规模/零隐私脱敏台账）
+    │   ├── v0.1.2/
+    │   └── v0.2.0/
+    │       ├── source_and_prompts_v0.2.0.py          # ★【文件 1：源码+提示词合一 .py】与仓库代码 100% 一致，取出可在任意 Python 环境直接运行！
+    │       └── test_cases_and_records_v0.2.0.docx    # ★【文件 2：测试用例+测试记录 .docx】原生 Word 文档（含数据来源/规模/零隐私脱敏台账）
     ├── prompts/                              # 模块化工程的多角色 YAML 提示词
     ├── src/ba_agent/                         # 模块化工程源码包
     ├── tests/                                # 模块化工程 Pytest 自动化测试套件
@@ -137,8 +138,8 @@ Gemini/                                       # 您的外层工作根目录
 * **Antigravity 平台插件**：`Gemini API`（已启用）、`Tavily`（已启用）
 
 ### 6.2 分阶段迭代开发路线图
-* ✅ **Phase 0（`v0.1.0` → `v0.1.2` 基线治理与跨行业底座版）**：完成 D 盘环境、公开 GitHub 仓库、五大跨行业场景算子基线、代码级 PII 隐私扫描拦截器、`Gemini` 目录与仓库双位置工作流持久化、以及每次迭代严格双文件交付（`source_and_prompts_v0.1.2.py` + `test_cases_and_records_v0.1.2.docx`）与数据合规台账机制。
-* ⏸️ **Phase 1（`v0.2.0` — 待您审阅确认本版规范后再启动）**：Gemini 4 Code-Act 自动编写 SQL/Python 探查清洗与报错自愈闭环（支持跨行业多表关联与异常自动诊断）。
-* ⏸️ **Phase 2（`v0.3.0` ~ `v0.4.0`）**：深化五大行业高阶分析技能库（同期群 Cohort、RFM、A/B Test 显著性检验、DCF/蒙特卡洛财务估值、时间序列/LightGBM 预测与 SHAP 归因）及 Critic 审计节点。
+* ✅ **Phase 0（`v0.1.0` → `v0.1.2` 基线治理与跨行业底座版）**：完成 D 盘环境、公开 GitHub 仓库与课程 Gitea 私有库双库对接、五大跨行业场景算子基线、代码级 PII 隐私扫描拦截器、`Gemini` 目录与仓库双位置工作流持久化、以及每次迭代严格双文件交付（`.py` + `.docx`）机制。
+* ✅ **Phase 1（`v0.2.0` 第一版核心迭代 — 已完成）**：实现多格式（CSV/Parquet/Excel/JSON/DataFrame）合规加载与自动化脏数据体检清洗对账引擎（`eda/data_hygiene.py`）、五阶段 Code-Act 代码生成与报错自愈循环 + Critic 勾稽/防泄漏审计 + 金字塔诊断报告流水线（`agents/code_act_pipeline.py`），16/16 自动化测试 100% 通过。
+* 🔜 **Phase 2（`v0.3.0` ~ `v0.4.0` — 下一阶段）**：深化五大行业高阶分析技能库（同期群留存 Cohort、RFM 聚类、营销 A/B Test 显著性检验、DCF/蒙特卡洛财务模拟、时间序列/LightGBM 预测与 SHAP 归因）。
 * ⏸️ **Phase 3（`v0.5.0`）**：接入外部公开市场与上市公司财报对标情报智能体（Tavily + AkShare / yfinance 公开合规数据源，强制附数据规模与 URL 出处）。
 * ⏸️ **Phase 4 ~ 5（`v0.6.0` ~ `v1.0.0`）**：LangGraph 全链路多智能体编排、金字塔咨询报告多格式导出（HTML/PDF/PPTX/带公式 Excel）与交互式 Web 工作台发布。
