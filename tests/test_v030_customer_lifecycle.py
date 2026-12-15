@@ -2,6 +2,7 @@
 
 import pandas as pd
 
+from ba_agent import __version__ as BA_VERSION
 from ba_agent.agents.code_act_pipeline import CodeActBusinessAgent, TableInputSpec
 from ba_agent.analytics.customer_lifecycle import (
     compute_cohort_retention_and_ltv,
@@ -90,7 +91,7 @@ def test_tc_lcy_020_code_act_lifecycle_end_to_end() -> None:
             )
         ],
     )
-    assert res.version == "0.3.0"
+    assert res.version == BA_VERSION
     assert res.plan.industry_domain == "customer_lifecycle_growth"
     assert res.audit_report.verdict == "AUDIT_PASSED"
     assert res.computed_metrics["cohort_count"] == 6

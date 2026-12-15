@@ -17,6 +17,13 @@ from typing import Any
 
 import pandas as pd
 
+from ba_agent.analytics.causal_inference import (
+    compute_ab_sample_size_mde,
+    compute_price_elasticity,
+    evaluate_store_cannibalization_did,
+    run_ab_test_continuous,
+    run_ab_test_proportion,
+)
 from ba_agent.analytics.customer_lifecycle import (
     compute_cohort_retention_and_ltv,
     compute_pareto_gini_concentration,
@@ -127,6 +134,11 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
     q_lower = question.lower()
 
     if any(
+        k in q_lower
+        for k in ("a/b", "ab实验", "显著性", "因果", "双重差分", "did", "分流", "cannibalization", "价格弹性")
+    ) or {"is_exposed_nearby", "is_post"} <= all_cols or {"variant", "net_order_value"} <= all_cols:
+        return "causal_ab_experiment_did"
+    if any(
         k in q_lower for k in ("留存", "同期群", "cohort", "rfm", "ltv", "生命周期", "帕累托", "基尼", "沉睡", "复购")
     ):
         return "customer_lifecycle_growth"
@@ -152,6 +164,10 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
 def build_default_mece_hypotheses(industry: str) -> list[str]:
     """Generate structured MECE analytical hypotheses tailored to the detected industry."""
     mapping = {
+        "causal_ab_experiment_did": [
+            "H1 (前置统计假设与功效检验): 实验指标是否满足正态分布与方差齐性？样本量是否达到 80% 统计功效(Power)以防将随机噪音误判为真实增长？",
+            "H2 (因果净效应隔离): 在扣除同期季节性/大盘自然波动（对照组趋势）后，策略/加密开店的净因果效应(DID / Lift)与 95% 置信区间是否统计显著(p < 0.05)？",
+        ],
         "customer_lifecycle_growth": [
             "H1 (同期群留存与衰减): 各获客月度 Cohort 的次月/三月留存衰减速度(lambda)与 12 个月预测累计 LTV 是否覆盖获客成本？",
             "H2 (RFM 价值分层与预警): 高净值核心客(Champions)贡献了多大营收占比？存在多少高价值沉睡预警客(At-Risk)与高补贴低毛利羊毛客？",
@@ -191,6 +207,75 @@ def synthesize_deterministic_analysis_code(
     _ = (question, error_feedback, attempt)
     primary_table = plan.target_tables[0]
     cols = set(schemas[primary_table])
+
+    if plan.industry_domain == "causal_ab_experiment_did" and {
+        "is_exposed_nearby",
+        "is_post",
+        "daily_cups",
+    } <= cols:
+        return f'''```python
+did_rep = evaluate_store_cannibalization_did(
+    {primary_table},
+    treated_col="is_exposed_nearby",
+    period_col="is_post",
+    outcome_col="daily_cups",
+    store_col="store_id",
+)
+ANALYSIS_METRICS = {{
+    "treated_store_count": did_rep.treated_store_count,
+    "control_store_count": did_rep.control_store_count,
+    "naive_before_after_diff": did_rep.naive_before_after_diff,
+    "did_causal_effect_cups": did_rep.did_causal_effect,
+    "cannibalization_rate_pct": did_rep.cannibalization_rate_pct,
+    "ols_p_value": did_rep.ols_p_value,
+    "ci_95_low": did_rep.ci_95_low,
+    "ci_95_high": did_rep.ci_95_high,
+    "is_statistically_significant": int(did_rep.is_statistically_significant),
+}}
+print("=== Store Cannibalization DID (Difference-in-Differences) Result ===")
+print(
+    f"Treated Pre->Post: {{did_rep.treated_pre_mean}} -> {{did_rep.treated_post_mean}} | "
+    f"Control Pre->Post: {{did_rep.control_pre_mean}} -> {{did_rep.control_post_mean}}\\n"
+    f"Naive Diff={{did_rep.naive_before_after_diff}} cups/day | "
+    f"True DID Causal Effect={{did_rep.did_causal_effect}} cups/day ({{did_rep.cannibalization_rate_pct}}%)\\n"
+    f"HC1 SE={{did_rep.ols_std_error}} | p-value={{did_rep.ols_p_value}} | "
+    f"95% CI=[{{did_rep.ci_95_low}}, {{did_rep.ci_95_high}}]"
+)
+```'''
+
+    if plan.industry_domain == "causal_ab_experiment_did" and {
+        "variant",
+        "net_order_value",
+    } <= cols:
+        return f'''```python
+ctrl_df = {primary_table}[{primary_table}["variant"] == "control"]
+trt_df = {primary_table}[{primary_table}["variant"] == "treatment"]
+cont_rep = run_ab_test_continuous(ctrl_df["net_order_value"], trt_df["net_order_value"], seed=42)
+ANALYSIS_METRICS = {{
+    "control_mean": cont_rep.control_mean,
+    "treatment_mean": cont_rep.treatment_mean,
+    "relative_lift_pct": cont_rep.relative_lift_pct,
+    "selected_test": cont_rep.selected_test_name,
+    "p_value": cont_rep.p_value,
+    "observed_power": cont_rep.observed_power,
+    "is_statistically_significant": int(cont_rep.is_statistically_significant),
+}}
+if "converted" in {primary_table}.columns:
+    prop_rep = run_ab_test_proportion(
+        control_conversions=int(ctrl_df["converted"].sum()),
+        control_total=int(len(ctrl_df)),
+        treatment_conversions=int(trt_df["converted"].sum()),
+        treatment_total=int(len(trt_df)),
+    )
+    ANALYSIS_METRICS["conversion_lift_pct_pts"] = prop_rep.absolute_lift_pct_pts
+    ANALYSIS_METRICS["conversion_p_value"] = prop_rep.p_value
+print("=== Rigorous A/B Test Causal Summary ===")
+print(
+    f"Test Selected: {{cont_rep.selected_test_name}} (Shapiro={{cont_rep.shapiro_normality_passed}}, Levene={{cont_rep.levene_equal_variance_passed}})\\n"
+    f"Control={{cont_rep.control_mean}} vs Treatment={{cont_rep.treatment_mean}} (Lift={{cont_rep.relative_lift_pct}}%, p={{cont_rep.p_value}}, Power={{cont_rep.observed_power}})\\n"
+    f"Bootstrap 95% CI=[{{cont_rep.bootstrap_ci_95_low}}, {{cont_rep.bootstrap_ci_95_high}}]"
+)
+```'''
 
     if plan.industry_domain == "customer_lifecycle_growth" and {
         "member_id_sha256",
@@ -577,10 +662,15 @@ class CodeActBusinessAgent:
         schemas: dict[str, list[str]] = {}
 
         sandbox = StatefulCodeSandbox()
-        # Pre-bind verified v0.3.0 analytics operators into sandbox namespace
+        # Pre-bind verified v0.3.0 + v0.4.0 analytics operators into sandbox namespace
         sandbox.namespace["compute_cohort_retention_and_ltv"] = compute_cohort_retention_and_ltv
         sandbox.namespace["compute_rfm_segmentation"] = compute_rfm_segmentation
         sandbox.namespace["compute_pareto_gini_concentration"] = compute_pareto_gini_concentration
+        sandbox.namespace["run_ab_test_continuous"] = run_ab_test_continuous
+        sandbox.namespace["run_ab_test_proportion"] = run_ab_test_proportion
+        sandbox.namespace["compute_ab_sample_size_mde"] = compute_ab_sample_size_mde
+        sandbox.namespace["compute_price_elasticity"] = compute_price_elasticity
+        sandbox.namespace["evaluate_store_cannibalization_did"] = evaluate_store_cannibalization_did
         try:
             # Stage 0 & Stage 1a: Zero-PII ingestion + Automated Data Hygiene + DuckDB registration
             for spec in tables:
@@ -685,7 +775,7 @@ class CodeActBusinessAgent:
             )
 
             return AgentPipelineResult(
-                version="0.3.0",
+                version="0.4.0",
                 plan=plan,
                 provenance_records=provenance_records,
                 hygiene_reports=hygiene_reports,

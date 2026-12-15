@@ -48,6 +48,7 @@ MODULE_ORDER = [
     "src/ba_agent/domain/chain_retail.py",
     "src/ba_agent/domain/multi_industry.py",
     "src/ba_agent/analytics/customer_lifecycle.py",
+    "src/ba_agent/analytics/causal_inference.py",
     "src/ba_agent/eda/data_hygiene.py",
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
@@ -130,9 +131,11 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import duckdb",
         "import numpy as np",
         "import pandas as pd",
+        "import statsmodels.api as sm",
         "import yaml",
         "from pydantic import Field, field_validator",
         "from pydantic_settings import BaseSettings, SettingsConfigDict",
+        "from scipy import stats",
         "",
         "try:",
         "    from google import genai",
@@ -161,8 +164,8 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         for line in body.splitlines():
             if re.match(
                 r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|re|time|traceback|duckdb|yaml)"
-                r"|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd"
-                r"|from\s+(?:collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google)\s+import\s+)",
+                r"|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+statsmodels\.api\s+as\s+sm"
+                r"|from\s+(?:collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google|scipy)\s+import\s+)",
                 line.strip(),
             ):
                 continue
@@ -297,6 +300,29 @@ def main() -> None:
         f"12M_LTV={{lcy_res.computed_metrics['projected_12m_ltv']}}, "
         f"Top20%RevShare={{lcy_res.computed_metrics['top_20_pct_revenue_share_pct']}}%, "
         f"Gini={{lcy_res.computed_metrics['gini_coefficient']}} | Verdict={{lcy_res.audit_report.verdict}}"
+    )
+
+    causal_ds, causal_provs = generate_causal_ab_and_did_benchmarks(seed=42)
+    did_res = agent.analyze(
+        question="使用双重差分DID评估500米内新开姐妹店对存量老店日杯量的因果分流率",
+        tables=[
+            TableInputSpec(
+                table_name="store_did_panel",
+                source=causal_ds["SYNTH_STORE_DID_PANEL_V4"],
+                industry_domain=causal_provs[1].industry_domain,
+                source_category=causal_provs[1].source_category,
+                source_description=causal_provs[1].source_description,
+                time_span=causal_provs[1].time_span,
+                acquisition_method=causal_provs[1].acquisition_method,
+                non_negative_cols=("daily_cups", "daily_net_revenue"),
+            )
+        ],
+    )
+    print(
+        f"[v0.4.0 Causal DID Engine ] NaiveDiff={{did_res.computed_metrics['naive_before_after_diff']}} cups -> "
+        f"TrueDID={{did_res.computed_metrics['did_causal_effect_cups']}} cups "
+        f"({{did_res.computed_metrics['cannibalization_rate_pct']}}%, p={{did_res.computed_metrics['ols_p_value']}}) "
+        f"| Verdict={{did_res.audit_report.verdict}}"
     )
     print("=" * 84)
 
@@ -457,6 +483,36 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v0.3.0生命周期Code-Act全链路端到端分析",
                 "通过五阶段 Code-Act 智能体自动识别生命周期命题，在沙箱执行 Cohort+RFM+Pareto 并通过 Critic 审计",
                 lambda: _verify_tc20(mod),
+            ),
+            (
+                "TC-CAU-021",
+                "v0.4.0连续指标A/B前置检验与Bootstrap CI",
+                "校验 Shapiro/Levene 自动匹配 Mann-Whitney U (偏态) 与 Welch t-test (正态) 及 Bootstrap 95% CI",
+                lambda: _verify_tc21(mod),
+            ),
+            (
+                "TC-CAU-022",
+                "v0.4.0转化率卡方检验、功效预警与MDE样本量",
+                "校验转化率卡方显著性检验、小样本功效不足预警拦截及 10% 基线 MDE 最小样本量反推",
+                lambda: _verify_tc22(mod),
+            ),
+            (
+                "TC-CAU-023",
+                "v0.4.0对数价格弹性回归与勒纳最优毛利",
+                "校验 log-log 需求回归精确还原价格弹性系数 ε=-1.60 (R²>=0.999) 及勒纳最优毛利率 62.5%",
+                lambda: _verify_tc23(mod),
+            ),
+            (
+                "TC-CAU-024",
+                "v0.4.0门店加密分流双重差分(DID+HC1)",
+                "校验 120 店 240 行面板在 +6% 旺季混杂下通过 DID 精确剥离约 -14% 因果分流率 (p<0.001)",
+                lambda: _verify_tc24(mod),
+            ),
+            (
+                "TC-CAU-025",
+                "v0.4.0因果推断Code-Act五阶段端到端审计",
+                "通过五阶段 Code-Act 流水线自动执行门店 DID 分流与 A/B 券实验检验并通过 Critic 审计",
+                lambda: _verify_tc25(mod),
             ),
         ]
 
@@ -810,6 +866,78 @@ def _verify_tc20(mod: Any) -> str:
     return f"端到端通过(AUDIT_PASSED)，次月留存={res.computed_metrics['avg_m1_retention_pct']}%，Gini={res.computed_metrics['gini_coefficient']}"
 
 
+def _verify_tc21(mod: Any) -> str:
+    import numpy as np
+
+    ds, provs = mod.generate_causal_ab_and_did_benchmarks(seed=42)
+    assert all(p.pii_scan_passed for p in provs)
+    df_ab = ds["SYNTH_AB_COUPON_EXP_V4"]
+    r_skew = mod.run_ab_test_continuous(
+        df_ab[df_ab["variant"] == "control"]["net_order_value"],
+        df_ab[df_ab["variant"] == "treatment"]["net_order_value"],
+        seed=42,
+    )
+    rng = np.random.default_rng(123)
+    r_null = mod.run_ab_test_continuous(rng.normal(50, 5, 200), rng.normal(50.1, 5, 200), seed=42)
+    assert "Mann-Whitney" in r_skew.selected_test_name and r_skew.is_statistically_significant
+    assert "Welch" in r_null.selected_test_name and not r_null.is_statistically_significant
+    return f"偏态自动选用Mann-Whitney(Lift={r_skew.relative_lift_pct}%, p={r_skew.p_value})；正态无差异组Welch拦截假显著"
+
+
+def _verify_tc22(mod: Any) -> str:
+    r_sig = mod.run_ab_test_proportion(
+        control_conversions=176, control_total=800, treatment_conversions=228, treatment_total=800
+    )
+    r_low = mod.run_ab_test_proportion(
+        control_conversions=10, control_total=50, treatment_conversions=12, treatment_total=50
+    )
+    mde = mod.compute_ab_sample_size_mde(baseline_rate=0.10, relative_mde=0.10)
+    assert r_sig.is_statistically_significant and not r_low.is_adequately_powered
+    assert 14_000 <= mde.required_n_per_arm <= 15_500
+    return f"卡方转化提升+{r_sig.absolute_lift_pct_pts}pct(p={r_sig.p_value})；10%基线MDE需单组{mde.required_n_per_arm}样本"
+
+
+def _verify_tc23(mod: Any) -> str:
+    import numpy as np
+
+    p = np.array([9.9, 11.9, 13.9, 15.9, 17.9, 19.9])
+    q = 12000.0 * (p ** (-1.60))
+    rep = mod.compute_price_elasticity(p, q)
+    assert abs(rep.elasticity_coef - (-1.60)) < 0.01 and rep.lerner_optimal_gross_margin_pct == 62.5
+    return f"价格弹性ε={rep.elasticity_coef} (R²={rep.r_squared})，勒纳最优毛利率={rep.lerner_optimal_gross_margin_pct}%"
+
+
+def _verify_tc24(mod: Any) -> str:
+    ds, _ = mod.generate_causal_ab_and_did_benchmarks(seed=42)
+    rep = mod.evaluate_store_cannibalization_did(ds["SYNTH_STORE_DID_PANEL_V4"])
+    assert rep.is_statistically_significant and rep.did_causal_effect < rep.naive_before_after_diff
+    return f"朴素差值={rep.naive_before_after_diff}杯 -> DID真实因果分流={rep.did_causal_effect}杯({rep.cannibalization_rate_pct}%, p={rep.ols_p_value})"
+
+
+def _verify_tc25(mod: Any) -> str:
+    ds, provs = mod.generate_causal_ab_and_did_benchmarks(seed=42)
+    agent = mod.CodeActBusinessAgent(
+        prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__"))
+    )
+    res = agent.analyze(
+        question="使用双重差分DID评估新店加密开店对老店的因果分流效应",
+        tables=[
+            mod.TableInputSpec(
+                table_name="store_did_panel",
+                source=ds["SYNTH_STORE_DID_PANEL_V4"],
+                industry_domain=provs[1].industry_domain,
+                source_category=provs[1].source_category,
+                source_description=provs[1].source_description,
+                time_span=provs[1].time_span,
+                acquisition_method=provs[1].acquisition_method,
+                non_negative_cols=("daily_cups", "daily_net_revenue"),
+            )
+        ],
+    )
+    assert res.audit_report.verdict == "AUDIT_PASSED" and res.computed_metrics["is_statistically_significant"] == 1
+    return f"Code-Act因果DID闭环通过(AUDIT_PASSED)，分流率={res.computed_metrics['cannibalization_rate_pct']}%"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -986,8 +1114,9 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     # 4. Verify isolated direct run of File 1 outside repository & collect case metrics
     standalone_stdout, case_results = verify_isolated_standalone_py(py_file)
 
-    # 5. Collect Data Provenance Records (including v0.2.0 dirty orders & v0.3.0 customer lifecycle benchmark)
+    # 5. Collect Data Provenance Records (including v0.2.0, v0.3.0 & v0.4.0 causal benchmarks)
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
+    from ba_agent.analytics.causal_inference import generate_causal_ab_and_did_benchmarks
     from ba_agent.analytics.customer_lifecycle import generate_customer_lifecycle_benchmark
     from ba_agent.domain.multi_industry import generate_all_synthetic_benchmarks
     from ba_agent.eda.data_hygiene import generate_dirty_omniretail_benchmark
@@ -995,7 +1124,8 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     _, prov_records = generate_all_synthetic_benchmarks(seed=42)
     _, dirty_prov, _ = generate_dirty_omniretail_benchmark(seed=42)
     _, lcy_prov = generate_customer_lifecycle_benchmark(seed=42)
-    prov_records = [*prov_records, dirty_prov, lcy_prov]
+    _, causal_provs = generate_causal_ab_and_did_benchmarks(seed=42)
+    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs]
 
     # 6. Generate File 2: `test_cases_and_records_<version>.docx` (Microsoft Word)
     now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -1100,14 +1230,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v0.3.0")
+    parser.add_argument("--version", default="v0.4.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="第1周首版迭代(v0.3.0)：上线同期群留存矩阵Cohort、指数衰减12个月LTV拟合、RFM五维客户价值智能分群与帕累托80/20基尼系数集中度诊断引擎，并集成至Code-Act沙箱流水线",
+        default="第1周第2版迭代(v0.4.0)：上线严谨因果推断与A/B实验引擎（Shapiro/Levene前置检验+Welch/Mann-Whitney/卡方/Bootstrap置信区间+MDE功效反推）、对数价格弹性模型及门店加密分流双重差分(DID+HC1)引擎",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

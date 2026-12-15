@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v0.3.0",
-    [string]$Summary = "第1周首版迭代(v0.3.0)：上线同期群留存矩阵Cohort、指数衰减12个月LTV拟合、RFM五维客户价值智能分群与帕累托80/20基尼系数集中度诊断引擎，并集成至Code-Act沙箱流水线"
+    [string]$Version = "v0.4.0",
+    [string]$Summary = "第1周第2版迭代(v0.4.0)：上线严谨因果推断与A/B实验引擎（Shapiro/Levene前置检验+Welch/Mann-Whitney/卡方/Bootstrap置信区间+MDE功效反推）、对数价格弹性模型及门店加密分流双重差分(DID+HC1)引擎"
 )
 
 $ErrorActionPreference = "Stop"
