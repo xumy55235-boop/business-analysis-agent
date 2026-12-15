@@ -238,7 +238,7 @@ ANALYSIS_METRICS = {{
     "net_revenue": rfm_rep.total_net_revenue,
 }}
 print("=== Monthly Cohort Retention Matrix (%) ===")
-print(cohort_rep.retention_matrix.fillna("-").to_string())
+print(cohort_rep.retention_matrix.astype(object).fillna("-").to_string())
 print("\\n=== RFM Five-Segment Value Summary ===")
 print(rfm_rep.segment_summary.to_string(index=False))
 print(

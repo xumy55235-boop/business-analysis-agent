@@ -333,7 +333,7 @@ def compute_pareto_gini_concentration(
 
     # Descending order for Pareto Top 20% and 80% threshold
     desc_vals = np.sort(agg["entity_value"].to_numpy(dtype=float))[::-1]
-    top_k = max(1, int(round(n * 0.20)))
+    top_k = max(1, round(n * 0.20))
     top_20_share = float(desc_vals[:top_k].sum() / total_val * 100.0)
 
     cum_val_pct = np.cumsum(desc_vals) / total_val

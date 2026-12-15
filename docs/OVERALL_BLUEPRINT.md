@@ -8,6 +8,7 @@
 > - `Gemini` 目录独立工作流文件：[商业分析智能体_工作流文件.yaml](file:///c:/Users/徐铭阳/Documents/Gemini/商业分析智能体_工作流文件.yaml)
 > - 仓库工作流定义目录：[business-analysis-agent/workflows](file:///c:/Users/徐铭阳/Documents/Gemini/business-analysis-agent/workflows)
 > - 全生命周期总索引活文档：[智能体版本演进_提示词源码与测试全量档案.md](file:///c:/Users/徐铭阳/Documents/Gemini/智能体版本演进_提示词源码与测试全量档案.md)
+> - 三周完整迭代与 App 产品化排期：[三周完整迭代与App产品化制作流程规划.md](file:///c:/Users/徐铭阳/Documents/Gemini/三周完整迭代与App产品化制作流程规划.md)
 
 ---
 
@@ -88,9 +89,10 @@ Gemini/                                       # 您的外层工作根目录
     │   └── github_ci_workflow.yml            # GitHub Actions 持续集成工作流模板
     ├── iterations/                           # ★ 按版本号独立封存的“严格双文件”目录
     │   ├── v0.1.2/
-    │   └── v0.2.0/
-    │       ├── source_and_prompts_v0.2.0.py          # ★【文件 1：源码+提示词合一 .py】与仓库代码 100% 一致，取出可在任意 Python 环境直接运行！
-    │       └── test_cases_and_records_v0.2.0.docx    # ★【文件 2：测试用例+测试记录 .docx】原生 Word 文档（含数据来源/规模/零隐私脱敏台账）
+    │   ├── v0.2.0/
+    │   └── v0.3.0/
+    │       ├── source_and_prompts_v0.3.0.py          # ★【文件 1：源码+提示词合一 .py】与仓库代码 100% 一致，取出可在任意 Python 环境直接运行！
+    │       └── test_cases_and_records_v0.3.0.docx    # ★【文件 2：测试用例+测试记录 .docx】原生 Word 文档（含数据来源/规模/零隐私脱敏台账）
     ├── prompts/                              # 模块化工程的多角色 YAML 提示词
     ├── src/ba_agent/                         # 模块化工程源码包
     ├── tests/                                # 模块化工程 Pytest 自动化测试套件
@@ -137,9 +139,10 @@ Gemini/                                       # 您的外层工作根目录
 * **浏览器渲染内核与沙箱目录**：`D:\dev\tools\ms-playwright` + `D:\dev\ba_agent_workspace`
 * **Antigravity 平台插件**：`Gemini API`（已启用）、`Tavily`（已启用）
 
-### 6.2 分阶段迭代开发路线图
-* ✅ **Phase 0（`v0.1.0` → `v0.1.2` 基线治理与跨行业底座版）**：完成 D 盘环境、公开 GitHub 仓库与课程 Gitea 私有库双库对接、五大跨行业场景算子基线、代码级 PII 隐私扫描拦截器、`Gemini` 目录与仓库双位置工作流持久化、以及每次迭代严格双文件交付（`.py` + `.docx`）机制。
-* ✅ **Phase 1（`v0.2.0` 第一版核心迭代 — 已完成）**：实现多格式（CSV/Parquet/Excel/JSON/DataFrame）合规加载与自动化脏数据体检清洗对账引擎（`eda/data_hygiene.py`）、五阶段 Code-Act 代码生成与报错自愈循环 + Critic 勾稽/防泄漏审计 + 金字塔诊断报告流水线（`agents/code_act_pipeline.py`），16/16 自动化测试 100% 通过。
-* 🔜 **Phase 2（`v0.3.0` ~ `v0.4.0` — 下一阶段）**：深化五大行业高阶分析技能库（同期群留存 Cohort、RFM 聚类、营销 A/B Test 显著性检验、DCF/蒙特卡洛财务模拟、时间序列/LightGBM 预测与 SHAP 归因）。
-* ⏸️ **Phase 3（`v0.5.0`）**：接入外部公开市场与上市公司财报对标情报智能体（Tavily + AkShare / yfinance 公开合规数据源，强制附数据规模与 URL 出处）。
-* ⏸️ **Phase 4 ~ 5（`v0.6.0` ~ `v1.0.0`）**：LangGraph 全链路多智能体编排、金字塔咨询报告多格式导出（HTML/PDF/PPTX/带公式 Excel）与交互式 Web 工作台发布。
+### 6.2 四代演进总路线图（迈向 `v3.5.0` 形态 A + 形态 B 双端旗舰版）
+> 完整 19 个高密度小版本的逐版排期、功能清单与双端 App 架构详见：[三周完整迭代与App产品化制作流程规划.md](file:///c:/Users/徐铭阳/Documents/Gemini/三周完整迭代与App产品化制作流程规划.md)
+
+* ✅ **基线代（`v0.1.0` → `v0.2.0` — 已完成）**：D 盘全套 Python 3.12 与 Flutter 3.50 环境就绪、五大跨行业基础算子、Zero-PII 隐私扫描红线、多格式脏数据清洗对账引擎、五阶段 Code-Act 报错自愈闭环、双文件（`.py` + `.docx`）交付流水线及 GitHub + 课程 Gitea 双库打通（16/16 测试通过）。
+* 🚧 **第一代（第 1 周 `12.14 ~ 12.20` | `v0.3.0` → `v1.2.0`，进行中）**：✅ Cohort 同期群留存与 RFM 分群及帕累托/基尼诊断（`v0.3.0`，20/20 测试通过）、🔜 A/B Test 因果统计检验与价格弹性/开店分流/DID（`v0.4.0`）、SARIMAX/LightGBM 预测与 SHAP 归因（`v0.5.0`）、财务三表杜邦 + 10,000 次蒙特卡洛风险模拟 + Adtributor 异动根因自动下钻（`v0.6.0`）、Tavily 联网 + 公开财报 + 本地研报 Hybrid RAG（`v0.8.0`）、LangGraph 五大智能体并行协同状态机正式版（`v1.0.0`）、多轮 What-If 反事实推演与企业指标语义层（`v1.2.0`）。
+* 🔜 **第二代（第 2 周 `12.21 ~ 12.27` | `v1.5.0` → `v2.4.0`，共 6 个版本）**：10 类 Plotly 智能商业图表与异常巡检雷达（`v1.5.0`）、HTML 看板 / 高清 PDF / 金字塔 PPTX / 带原生公式 Excel 四格式一键导出（`v1.8.0`）、FastAPI SSE/WebSocket 异步流式服务内核与本地一键隐私脱敏网关（`v2.0.0`）、**【形态 A】三栏式高颜值 Web 工作台前端（`v2.2.0`）、可视化 What-If 滑块沙盘与高管看板拼装（`v2.3.0`）、PyWebView Windows 独立原生桌面窗口 App 与一键启动器（`v2.4.0`）**。
+* 🔜 **第三代（第 3 周 `12.28 ~ 01.03` | `v2.6.0` → `v3.5.0`，共 6 个版本）**：**【形态 B】Flutter 3.50 跨平台工程与流式通信层（`v2.6.0`）、掌上高管驾驶舱与代码透视对话页（`v2.8.0`）、形态 A + 形态 B 双端会话互通及 Windows + Android `.apk` 双原生打包（`v3.0.0`）**、Gemini 4 多模态财报/图表截图识读与语音商业问答播报（`v3.2.0`）、`gemini-decision-1` 自动化校准评测台与百万行大表/复杂 Excel 容错加固（`v3.4.0`）、**一键全自动行业深度尽调旗舰模式与 85+ 项全栈压测收官发布（`v3.5.0`）**。
