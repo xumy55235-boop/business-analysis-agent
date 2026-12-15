@@ -5,7 +5,7 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "0.4.0"
+version: "0.5.0"
 updated_at: "2026-12-15"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
@@ -41,6 +41,12 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "forecasting_ml_shap"
+      name: "时间序列预测 (SARIMAX/Holt-Winters)、LightGBM 销量/流失建模与 TreeSHAP 归因 (v0.5.0)"
+      core_operators:
+        - "forecast_seasonal_time_series"
+        - "train_lightgbm_demand_with_shap"
+        - "train_churn_prediction_with_shap"
     - id: "causal_ab_experiment_did"
       name: "严谨因果推断、A/B 实验统计检验、价格弹性与门店分流 DID (v0.4.0)"
       core_operators:

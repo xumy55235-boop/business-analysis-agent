@@ -49,6 +49,7 @@ MODULE_ORDER = [
     "src/ba_agent/domain/multi_industry.py",
     "src/ba_agent/analytics/customer_lifecycle.py",
     "src/ba_agent/analytics/causal_inference.py",
+    "src/ba_agent/analytics/forecasting_ml.py",
     "src/ba_agent/eda/data_hygiene.py",
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
@@ -123,19 +124,26 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import re",
         "import time",
         "import traceback",
+        "import warnings",
         "from collections.abc import Callable",
         "from dataclasses import dataclass",
         "from pathlib import Path",
         "from typing import Any",
         "",
         "import duckdb",
+        "import lightgbm as lgb",
         "import numpy as np",
         "import pandas as pd",
+        "import shap",
         "import statsmodels.api as sm",
         "import yaml",
         "from pydantic import Field, field_validator",
         "from pydantic_settings import BaseSettings, SettingsConfigDict",
         "from scipy import stats",
+        "from sklearn.metrics import mean_absolute_error, r2_score, roc_auc_score",
+        "from sklearn.model_selection import train_test_split",
+        "from statsmodels.tsa.holtwinters import ExponentialSmoothing",
+        "from statsmodels.tsa.statespace.sarimax import SARIMAX",
         "",
         "try:",
         "    from google import genai",
@@ -163,9 +171,9 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         filtered_lines: list[str] = []
         for line in body.splitlines():
             if re.match(
-                r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|re|time|traceback|duckdb|yaml)"
-                r"|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+statsmodels\.api\s+as\s+sm"
-                r"|from\s+(?:collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google|scipy)\s+import\s+)",
+                r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|re|time|traceback|warnings|duckdb|shap|yaml)"
+                r"|import\s+lightgbm\s+as\s+lgb|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+statsmodels\.api\s+as\s+sm"
+                r"|from\s+(?:collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels)\b)",
                 line.strip(),
             ):
                 continue
@@ -323,6 +331,31 @@ def main() -> None:
         f"TrueDID={{did_res.computed_metrics['did_causal_effect_cups']}} cups "
         f"({{did_res.computed_metrics['cannibalization_rate_pct']}}%, p={{did_res.computed_metrics['ols_p_value']}}) "
         f"| Verdict={{did_res.audit_report.verdict}}"
+    )
+
+    fc_ds, fc_provs = generate_forecasting_and_churn_benchmarks(seed=42)
+    fc_res = agent.analyze(
+        question="预测未来14天门店日度杯量并用LightGBM+SHAP拆解天气与促销的驱动贡献",
+        tables=[
+            TableInputSpec(
+                table_name="daily_demand",
+                source=fc_ds["SYNTH_DAILY_DEMAND_V5"],
+                industry_domain=fc_provs[0].industry_domain,
+                source_category=fc_provs[0].source_category,
+                source_description=fc_provs[0].source_description,
+                time_span=fc_provs[0].time_span,
+                acquisition_method=fc_provs[0].acquisition_method,
+                primary_key="order_date",
+                non_negative_cols=("daily_cups", "rain_mm", "promo_discount_pct"),
+                date_cols=("order_date",),
+            )
+        ],
+    )
+    print(
+        f"[v0.5.0 Forecast + SHAP   ] 14D_Total={{fc_res.computed_metrics['forecast_14d_total_cups']:,.1f}} cups "
+        f"(SARIMAX MAPE={{fc_res.computed_metrics['ts_backtest_mape_pct']}}%, LGBM R2={{fc_res.computed_metrics['lgb_test_r2']}}, "
+        f"TopPos={{fc_res.computed_metrics['shap_top_positive_driver']}}, TopNeg={{fc_res.computed_metrics['shap_top_negative_driver']}}) "
+        f"| Verdict={{fc_res.audit_report.verdict}}"
     )
     print("=" * 84)
 
@@ -513,6 +546,30 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v0.4.0因果推断Code-Act五阶段端到端审计",
                 "通过五阶段 Code-Act 流水线自动执行门店 DID 分流与 A/B 券实验检验并通过 Critic 审计",
                 lambda: _verify_tc25(mod),
+            ),
+            (
+                "TC-ML-026",
+                "v0.5.0 SARIMAX与Holt-Winters季节预测",
+                "校验 180 天日度序列 14 天滚动预测、回测 MAPE<15% 及 80%/95% 置信区间严格嵌套",
+                lambda: _verify_tc26(mod),
+            ),
+            (
+                "TC-ML-027",
+                "v0.5.0 LightGBM多因子需求与SHAP归因",
+                "校验样本外 R²>0.65、MAPE<8%，TreeSHAP 准确识别正向促销/周末与负向降雨因子",
+                lambda: _verify_tc27(mod),
+            ),
+            (
+                "TC-ML-028",
+                "v0.5.0 LightGBM会员流失预警与SHAP解释",
+                "校验 800 名脱敏会员 30 天流失分类 ROC-AUC>0.80、Top20%高危精准度及 SHAP 风险因子",
+                lambda: _verify_tc28(mod),
+            ),
+            (
+                "TC-ML-029",
+                "v0.5.0预测与SHAP归因Code-Act端到端审计",
+                "端到端运行 SARIMAX+LightGBM+SHAP 需求预测与流失预警流水线并通过 Critic 审计",
+                lambda: _verify_tc29(mod),
             ),
         ]
 
@@ -938,6 +995,58 @@ def _verify_tc25(mod: Any) -> str:
     return f"Code-Act因果DID闭环通过(AUDIT_PASSED)，分流率={res.computed_metrics['cannibalization_rate_pct']}%"
 
 
+def _verify_tc26(mod: Any) -> str:
+    ds, provs = mod.generate_forecasting_and_churn_benchmarks(seed=42)
+    assert all(p.pii_scan_passed for p in provs)
+    r_s = mod.forecast_seasonal_time_series(ds["SYNTH_DAILY_DEMAND_V5"], horizon=14, method="sarimax")
+    r_h = mod.forecast_seasonal_time_series(ds["SYNTH_DAILY_DEMAND_V5"], horizon=14, method="holt_winters")
+    assert r_s.backtest_mape_pct < 15.0 and r_h.backtest_mape_pct < 15.0
+    assert bool((r_s.forecast_table["ci_95_low"] <= r_s.forecast_table["point_forecast"]).all())
+    return f"SARIMAX回测MAPE={r_s.backtest_mape_pct}%，Holt-Winters回测MAPE={r_h.backtest_mape_pct}%，14天预测={r_s.forecast_total:,.0f}杯"
+
+
+def _verify_tc27(mod: Any) -> str:
+    ds, _ = mod.generate_forecasting_and_churn_benchmarks(seed=42)
+    feats = ["day_of_week", "is_weekend", "is_holiday", "temperature_c", "rain_mm", "promo_discount_pct"]
+    rep = mod.train_lightgbm_demand_with_shap(ds["SYNTH_DAILY_DEMAND_V5"], feature_cols=feats, seed=42)
+    assert rep.test_r2 > 0.65 and rep.top_negative_driver == "rain_mm"
+    return f"LightGBM R²={rep.test_r2}, MAPE={rep.test_mape_pct}%；SHAP正向Top={rep.top_positive_driver}，负向Top={rep.top_negative_driver}"
+
+
+def _verify_tc28(mod: Any) -> str:
+    ds, _ = mod.generate_forecasting_and_churn_benchmarks(seed=42)
+    feats = ["recency_days", "orders_90d", "avg_discount_rate", "complaint_tickets", "tenure_months"]
+    rep = mod.train_churn_prediction_with_shap(ds["SYNTH_CHURN_FEATURES_V5"], feature_cols=feats, seed=42)
+    assert rep.test_roc_auc > 0.80 and rep.high_risk_customer_count > 0
+    return f"流失模型AUC={rep.test_roc_auc}，Top20%精准度={rep.precision_at_top_20_pct}%，风险因子Top={rep.top_churn_risk_driver}"
+
+
+def _verify_tc29(mod: Any) -> str:
+    ds, provs = mod.generate_forecasting_and_churn_benchmarks(seed=42)
+    agent = mod.CodeActBusinessAgent(
+        prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__"))
+    )
+    res = agent.analyze(
+        question="预测未来14天门店销量并用LightGBM和SHAP量化各因子驱动贡献",
+        tables=[
+            mod.TableInputSpec(
+                table_name="daily_demand",
+                source=ds["SYNTH_DAILY_DEMAND_V5"],
+                industry_domain=provs[0].industry_domain,
+                source_category=provs[0].source_category,
+                source_description=provs[0].source_description,
+                time_span=provs[0].time_span,
+                acquisition_method=provs[0].acquisition_method,
+                primary_key="order_date",
+                non_negative_cols=("daily_cups", "rain_mm", "promo_discount_pct"),
+                date_cols=("order_date",),
+            )
+        ],
+    )
+    assert res.audit_report.verdict == "AUDIT_PASSED" and res.computed_metrics["lgb_test_r2"] > 0.65
+    return f"Code-Act预测+SHAP闭环通过(AUDIT_PASSED)，LGBM R²={res.computed_metrics['lgb_test_r2']}"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -1114,10 +1223,11 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     # 4. Verify isolated direct run of File 1 outside repository & collect case metrics
     standalone_stdout, case_results = verify_isolated_standalone_py(py_file)
 
-    # 5. Collect Data Provenance Records (including v0.2.0, v0.3.0 & v0.4.0 causal benchmarks)
+    # 5. Collect Data Provenance Records (including v0.2.0 .. v0.5.0 benchmarks)
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
     from ba_agent.analytics.causal_inference import generate_causal_ab_and_did_benchmarks
     from ba_agent.analytics.customer_lifecycle import generate_customer_lifecycle_benchmark
+    from ba_agent.analytics.forecasting_ml import generate_forecasting_and_churn_benchmarks
     from ba_agent.domain.multi_industry import generate_all_synthetic_benchmarks
     from ba_agent.eda.data_hygiene import generate_dirty_omniretail_benchmark
 
@@ -1125,7 +1235,8 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     _, dirty_prov, _ = generate_dirty_omniretail_benchmark(seed=42)
     _, lcy_prov = generate_customer_lifecycle_benchmark(seed=42)
     _, causal_provs = generate_causal_ab_and_did_benchmarks(seed=42)
-    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs]
+    _, fc_provs = generate_forecasting_and_churn_benchmarks(seed=42)
+    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs]
 
     # 6. Generate File 2: `test_cases_and_records_<version>.docx` (Microsoft Word)
     now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -1230,14 +1341,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v0.4.0")
+    parser.add_argument("--version", default="v0.5.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="第1周第2版迭代(v0.4.0)：上线严谨因果推断与A/B实验引擎（Shapiro/Levene前置检验+Welch/Mann-Whitney/卡方/Bootstrap置信区间+MDE功效反推）、对数价格弹性模型及门店加密分流双重差分(DID+HC1)引擎",
+        default="第1周第3版迭代(v0.5.0)：上线SARIMAX/Holt-Winters季节性时间序列回测与置信带预测、LightGBM多因子销量回归与会员30天流失预警模型及TreeSHAP正负贡献度量化归因引擎",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

@@ -29,6 +29,11 @@ from ba_agent.analytics.customer_lifecycle import (
     compute_pareto_gini_concentration,
     compute_rfm_segmentation,
 )
+from ba_agent.analytics.forecasting_ml import (
+    forecast_seasonal_time_series,
+    train_churn_prediction_with_shap,
+    train_lightgbm_demand_with_shap,
+)
 from ba_agent.compliance.privacy_guard import (
     PII_VALUE_PATTERNS,
     DataProvenanceRecord,
@@ -135,6 +140,11 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
 
     if any(
         k in q_lower
+        for k in ("预测", "forecast", "sarimax", "时间序列", "lightgbm", "shap", "流失预警", "churn", "销量预测")
+    ) or {"promo_discount_pct", "daily_cups"} <= all_cols or "churned_30d" in all_cols:
+        return "forecasting_ml_shap"
+    if any(
+        k in q_lower
         for k in ("a/b", "ab实验", "显著性", "因果", "双重差分", "did", "分流", "cannibalization", "价格弹性")
     ) or {"is_exposed_nearby", "is_post"} <= all_cols or {"variant", "net_order_value"} <= all_cols:
         return "causal_ab_experiment_did"
@@ -164,6 +174,11 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
 def build_default_mece_hypotheses(industry: str) -> list[str]:
     """Generate structured MECE analytical hypotheses tailored to the detected industry."""
     mapping = {
+        "forecasting_ml_shap": [
+            "H1 (样本外泛化精度): 必须采用时间先后切分(Holdout Backtest)校验预测 MAPE/RMSE 或流失分类 ROC-AUC，杜绝仅用训练集拟合度夸大预测能力；",
+            "H2 (置信边界与风险缓冲): 销量/营收预测需同步输出 80% 与 95% 置信区间供供应链安全库存测算；",
+            "H3 (SHAP 可解释驱动因子): 量化拆解促销折扣、天气降雨、星期效应或客诉/未购天数对预测结果的正负向边际贡献(TreeSHAP)。",
+        ],
         "causal_ab_experiment_did": [
             "H1 (前置统计假设与功效检验): 实验指标是否满足正态分布与方差齐性？样本量是否达到 80% 统计功效(Power)以防将随机噪音误判为真实增长？",
             "H2 (因果净效应隔离): 在扣除同期季节性/大盘自然波动（对照组趋势）后，策略/加密开店的净因果效应(DID / Lift)与 95% 置信区间是否统计显著(p < 0.05)？",
@@ -207,6 +222,69 @@ def synthesize_deterministic_analysis_code(
     _ = (question, error_feedback, attempt)
     primary_table = plan.target_tables[0]
     cols = set(schemas[primary_table])
+
+    if plan.industry_domain == "forecasting_ml_shap" and {
+        "order_date",
+        "daily_cups",
+        "promo_discount_pct",
+    } <= cols:
+        return f'''```python
+ts_rep = forecast_seasonal_time_series(
+    {primary_table},
+    date_col="order_date",
+    target_col="daily_cups",
+    horizon=14,
+    seasonal_period=7,
+    method="sarimax",
+)
+feat_cols = [
+    c for c in ["day_of_week", "is_weekend", "is_holiday", "temperature_c", "rain_mm", "promo_discount_pct"]
+    if c in {primary_table}.columns
+]
+lgb_rep = train_lightgbm_demand_with_shap(
+    {primary_table},
+    feature_cols=feat_cols,
+    target_col="daily_cups",
+    seed=42,
+)
+ANALYSIS_METRICS = {{
+    "ts_model": ts_rep.model_name,
+    "ts_backtest_mape_pct": ts_rep.backtest_mape_pct,
+    "forecast_14d_total_cups": ts_rep.forecast_total,
+    "forecast_14d_daily_mean": ts_rep.forecast_mean,
+    "lgb_test_mape_pct": lgb_rep.test_mape_pct,
+    "lgb_test_r2": lgb_rep.test_r2,
+    "shap_top_positive_driver": lgb_rep.top_positive_driver,
+    "shap_top_negative_driver": lgb_rep.top_negative_driver,
+}}
+print("=== 14-Day Seasonal Forecast (First 5 Days) ===")
+print(ts_rep.forecast_table.head(5).to_string(index=False))
+print("\\n=== LightGBM TreeSHAP Feature Driver Attribution ===")
+print(lgb_rep.shap_driver_table.to_string(index=False))
+```'''
+
+    if plan.industry_domain == "forecasting_ml_shap" and "churned_30d" in cols:
+        return f'''```python
+feat_cols = [
+    c for c in ["recency_days", "orders_90d", "avg_discount_rate", "complaint_tickets", "tenure_months"]
+    if c in {primary_table}.columns
+]
+churn_rep = train_churn_prediction_with_shap(
+    {primary_table},
+    feature_cols=feat_cols,
+    target_col="churned_30d",
+    seed=42,
+)
+ANALYSIS_METRICS = {{
+    "base_churn_rate_pct": churn_rep.base_churn_rate_pct,
+    "test_roc_auc": churn_rep.test_roc_auc,
+    "precision_at_top_20_pct": churn_rep.precision_at_top_20_pct,
+    "high_risk_customer_count": churn_rep.high_risk_customer_count,
+    "top_churn_risk_driver": churn_rep.top_churn_risk_driver,
+}}
+print("=== LightGBM Customer Churn TreeSHAP Drivers ===")
+print(churn_rep.shap_driver_table.to_string(index=False))
+```'''
 
     if plan.industry_domain == "causal_ab_experiment_did" and {
         "is_exposed_nearby",
@@ -671,6 +749,9 @@ class CodeActBusinessAgent:
         sandbox.namespace["compute_ab_sample_size_mde"] = compute_ab_sample_size_mde
         sandbox.namespace["compute_price_elasticity"] = compute_price_elasticity
         sandbox.namespace["evaluate_store_cannibalization_did"] = evaluate_store_cannibalization_did
+        sandbox.namespace["forecast_seasonal_time_series"] = forecast_seasonal_time_series
+        sandbox.namespace["train_lightgbm_demand_with_shap"] = train_lightgbm_demand_with_shap
+        sandbox.namespace["train_churn_prediction_with_shap"] = train_churn_prediction_with_shap
         try:
             # Stage 0 & Stage 1a: Zero-PII ingestion + Automated Data Hygiene + DuckDB registration
             for spec in tables:
@@ -775,7 +856,7 @@ class CodeActBusinessAgent:
             )
 
             return AgentPipelineResult(
-                version="0.4.0",
+                version="0.5.0",
                 plan=plan,
                 provenance_records=provenance_records,
                 hygiene_reports=hygiene_reports,

@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v0.4.0",
-    [string]$Summary = "第1周第2版迭代(v0.4.0)：上线严谨因果推断与A/B实验引擎（Shapiro/Levene前置检验+Welch/Mann-Whitney/卡方/Bootstrap置信区间+MDE功效反推）、对数价格弹性模型及门店加密分流双重差分(DID+HC1)引擎"
+    [string]$Version = "v0.5.0",
+    [string]$Summary = "第1周第3版迭代(v0.5.0)：上线SARIMAX/Holt-Winters季节性时间序列回测与置信带预测、LightGBM多因子销量回归与会员30天流失预警模型及TreeSHAP正负贡献度量化归因引擎"
 )
 
 $ErrorActionPreference = "Stop"
