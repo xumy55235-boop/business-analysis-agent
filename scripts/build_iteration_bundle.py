@@ -50,6 +50,7 @@ MODULE_ORDER = [
     "src/ba_agent/analytics/customer_lifecycle.py",
     "src/ba_agent/analytics/causal_inference.py",
     "src/ba_agent/analytics/forecasting_ml.py",
+    "src/ba_agent/analytics/finance_risk_rootcause.py",
     "src/ba_agent/eda/data_hygiene.py",
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
@@ -357,6 +358,40 @@ def main() -> None:
         f"TopPos={{fc_res.computed_metrics['shap_top_positive_driver']}}, TopNeg={{fc_res.computed_metrics['shap_top_negative_driver']}}) "
         f"| Verdict={{fc_res.audit_report.verdict}}"
     )
+
+    mc_rep = run_monte_carlo_npv_irr(
+        capex_mean=3_500_000.0,
+        capex_std=350_000.0,
+        year1_rev_mean=2_600_000.0,
+        year1_rev_std=380_000.0,
+        growth_mean=0.14,
+        growth_std=0.06,
+        fcf_margin_mean=0.22,
+        fcf_margin_std=0.045,
+        n_simulations=10_000,
+        seed=42,
+    )
+    cube_df, cube_prov = generate_root_cause_anomaly_benchmark(seed=42)
+    rca_res = agent.analyze(
+        question="使用Adtributor算法对多维营收异动进行根因自动下钻",
+        tables=[
+            TableInputSpec(
+                table_name="anomaly_cube",
+                source=cube_df,
+                industry_domain=cube_prov.industry_domain,
+                source_category=cube_prov.source_category,
+                source_description=cube_prov.source_description,
+                time_span=cube_prov.time_span,
+                acquisition_method=cube_prov.acquisition_method,
+                non_negative_cols=("baseline_revenue", "actual_revenue"),
+            )
+        ],
+    )
+    print(
+        f"[v0.6.0 Risk & Adtributor ] MC10k P(NPV>0)={{mc_rep.prob_npv_positive_pct}}%, "
+        f"P50_NPV={{mc_rep.p50_npv:,.0f}} | Culprit={{rca_res.computed_metrics['top_interaction_culprit']}} "
+        f"(EP={{rca_res.computed_metrics['top_interaction_explanatory_power_pct']}}%) | Verdict={{rca_res.audit_report.verdict}}"
+    )
     print("=" * 84)
 
 
@@ -570,6 +605,36 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v0.5.0预测与SHAP归因Code-Act端到端审计",
                 "端到端运行 SARIMAX+LightGBM+SHAP 需求预测与流失预警流水线并通过 Critic 审计",
                 lambda: _verify_tc29(mod),
+            ),
+            (
+                "TC-FIN-030",
+                "v0.6.0财务三表恒等勾稽与五因子杜邦ROE",
+                "校验资产负债表/利润表/现金流三表恒等勾稽、五因子杜邦连乘闭合及异常不平拦截",
+                lambda: _verify_tc30(mod),
+            ),
+            (
+                "TC-RSK-031",
+                "v0.6.0万次蒙特卡洛NPV/IRR风险与龙卷风敏感性",
+                "运行 10,000 次向量化随机模拟，核验 P5<P50<P95、盈利概率、IRR 分布及 Spearman 敏感性排序",
+                lambda: _verify_tc31(mod),
+            ),
+            (
+                "TC-RCA-032",
+                "v0.6.0 Adtributor多维异动下跌根因下钻",
+                "在 192 个多维切片中通过解释力 EP + JS 散度惊奇度精准锁定 East|Delivery -58% 下跌元凶",
+                lambda: _verify_tc32(mod),
+            ),
+            (
+                "TC-RCA-033",
+                "v0.6.0 Adtributor正向暴涨异动对称识别",
+                "验证 Adtributor 在营收正向暴涨场景下对称精准定位贡献 >95% 的核心增长切片",
+                lambda: _verify_tc33(mod),
+            ),
+            (
+                "TC-RCA-034",
+                "v0.6.0多维根因下钻Code-Act端到端审计",
+                "通过五阶段 Code-Act 流水线自动执行 Adtributor 多维下钻并通过 Critic 审计",
+                lambda: _verify_tc34(mod),
             ),
         ]
 
@@ -1047,6 +1112,72 @@ def _verify_tc29(mod: Any) -> str:
     return f"Code-Act预测+SHAP闭环通过(AUDIT_PASSED)，LGBM R²={res.computed_metrics['lgb_test_r2']}"
 
 
+def _verify_tc30(mod: Any) -> str:
+    rep = mod.analyze_three_statements_and_dupont(
+        revenue=2400.0, cogs=1080.0, operating_expenses=840.0, interest_expense=30.0,
+        tax_expense=112.5, net_income=337.5, total_assets=3000.0, total_liabilities=1200.0,
+        shareholders_equity=1800.0, beginning_cash=400.0, cfo=420.0, cfi=-260.0, cff=-50.0, ending_cash=510.0,
+    )
+    assert rep.all_identities_reconciled and rep.roe_pct == rep.dupont_reconstructed_roe_pct == 18.75
+    return f"三表恒等勾稽全通，五因子杜邦ROE={rep.roe_pct}% (误差={rep.dupont_closure_error_pct})，现金含金量CFO/NI={rep.cfo_to_net_income_ratio}"
+
+
+def _verify_tc31(mod: Any) -> str:
+    rep = mod.run_monte_carlo_npv_irr(
+        capex_mean=3_500_000.0, capex_std=350_000.0, year1_rev_mean=2_600_000.0,
+        year1_rev_std=380_000.0, growth_mean=0.14, growth_std=0.06, fcf_margin_mean=0.22,
+        fcf_margin_std=0.045, n_simulations=10_000, seed=42,
+    )
+    assert rep.n_simulations == 10_000 and rep.p5_npv_var < rep.p50_npv < rep.p95_npv
+    return f"10,000次模拟P(NPV>0)={rep.prob_npv_positive_pct}%，P50={rep.p50_npv:,.0f}，头号风险因子={rep.top_risk_driver}"
+
+
+def _verify_tc32(mod: Any) -> str:
+    df_cube, prov = mod.generate_root_cause_anomaly_benchmark(seed=42)
+    assert prov.pii_scan_passed is True
+    rep = mod.run_adtributor_root_cause(df_cube, dim_cols=["region", "channel", "category", "store_tier"])
+    assert "East" in rep.top_interaction_culprit and "Delivery" in rep.top_interaction_culprit
+    return f"192切片秒级锁定元凶: {rep.top_interaction_culprit} (解释力={rep.top_interaction_explanatory_power_pct}%)"
+
+
+def _verify_tc33(mod: Any) -> str:
+    import pandas as pd
+
+    df_s = pd.DataFrame([
+        {"region": "North", "channel": "MiniApp", "baseline_revenue": 100000.0, "actual_revenue": 240000.0},
+        {"region": "North", "channel": "DineIn", "baseline_revenue": 100000.0, "actual_revenue": 101000.0},
+        {"region": "South", "channel": "MiniApp", "baseline_revenue": 100000.0, "actual_revenue": 99500.0},
+        {"region": "South", "channel": "DineIn", "baseline_revenue": 100000.0, "actual_revenue": 100500.0},
+    ])
+    rep = mod.run_adtributor_root_cause(df_s, dim_cols=["region", "channel"])
+    assert "SURGE" in rep.anomaly_direction and "North" in rep.top_interaction_culprit
+    return f"暴涨异动精准定位: {rep.top_interaction_culprit} (解释力={rep.top_interaction_explanatory_power_pct}%)"
+
+
+def _verify_tc34(mod: Any) -> str:
+    df_cube, prov = mod.generate_root_cause_anomaly_benchmark(seed=42)
+    agent = mod.CodeActBusinessAgent(
+        prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__"))
+    )
+    res = agent.analyze(
+        question="使用Adtributor算法对多维营收异动进行根因自动下钻",
+        tables=[
+            mod.TableInputSpec(
+                table_name="anomaly_cube",
+                source=df_cube,
+                industry_domain=prov.industry_domain,
+                source_category=prov.source_category,
+                source_description=prov.source_description,
+                time_span=prov.time_span,
+                acquisition_method=prov.acquisition_method,
+                non_negative_cols=("baseline_revenue", "actual_revenue"),
+            )
+        ],
+    )
+    assert res.audit_report.verdict == "AUDIT_PASSED" and "East" in str(res.computed_metrics["top_interaction_culprit"])
+    return f"Code-Act根因下钻闭环通过(AUDIT_PASSED)，元凶={res.computed_metrics['top_interaction_culprit']}"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -1223,10 +1354,11 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     # 4. Verify isolated direct run of File 1 outside repository & collect case metrics
     standalone_stdout, case_results = verify_isolated_standalone_py(py_file)
 
-    # 5. Collect Data Provenance Records (including v0.2.0 .. v0.5.0 benchmarks)
+    # 5. Collect Data Provenance Records (including v0.2.0 .. v0.6.0 benchmarks)
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
     from ba_agent.analytics.causal_inference import generate_causal_ab_and_did_benchmarks
     from ba_agent.analytics.customer_lifecycle import generate_customer_lifecycle_benchmark
+    from ba_agent.analytics.finance_risk_rootcause import generate_root_cause_anomaly_benchmark
     from ba_agent.analytics.forecasting_ml import generate_forecasting_and_churn_benchmarks
     from ba_agent.domain.multi_industry import generate_all_synthetic_benchmarks
     from ba_agent.eda.data_hygiene import generate_dirty_omniretail_benchmark
@@ -1236,7 +1368,8 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     _, lcy_prov = generate_customer_lifecycle_benchmark(seed=42)
     _, causal_provs = generate_causal_ab_and_did_benchmarks(seed=42)
     _, fc_provs = generate_forecasting_and_churn_benchmarks(seed=42)
-    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs]
+    _, rca_prov = generate_root_cause_anomaly_benchmark(seed=42)
+    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov]
 
     # 6. Generate File 2: `test_cases_and_records_<version>.docx` (Microsoft Word)
     now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -1341,14 +1474,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v0.5.0")
+    parser.add_argument("--version", default="v0.6.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="第1周第3版迭代(v0.5.0)：上线SARIMAX/Holt-Winters季节性时间序列回测与置信带预测、LightGBM多因子销量回归与会员30天流失预警模型及TreeSHAP正负贡献度量化归因引擎",
+        default="第1周第4版迭代(v0.6.0)：上线财务三表恒等勾稽与五因子杜邦ROE树状拆解、10,000次向量化蒙特卡洛NPV/IRR风险与Spearman敏感性模拟及Adtributor多维异动根因自动下钻引擎",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

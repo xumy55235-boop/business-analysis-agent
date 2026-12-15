@@ -5,7 +5,7 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "0.5.0"
+version: "0.6.0"
 updated_at: "2026-12-15"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
@@ -41,6 +41,12 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "finance_risk_rootcause"
+      name: "财务三表五因子杜邦、万次蒙特卡洛风险模拟与 Adtributor 多维根因下钻 (v0.6.0)"
+      core_operators:
+        - "analyze_three_statements_and_dupont"
+        - "run_monte_carlo_npv_irr"
+        - "run_adtributor_root_cause"
     - id: "forecasting_ml_shap"
       name: "时间序列预测 (SARIMAX/Holt-Winters)、LightGBM 销量/流失建模与 TreeSHAP 归因 (v0.5.0)"
       core_operators:

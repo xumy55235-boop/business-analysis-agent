@@ -1,4 +1,4 @@
-version: "0.5.0"
+version: "0.6.0"
 role: "market_researcher"
 display_name: "市场与行业情报智能体 (Market & Competitive Intelligence Analyst)"
 recommended_model: "gemini-4-hydrogen"

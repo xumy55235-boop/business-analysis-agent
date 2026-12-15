@@ -29,6 +29,11 @@ from ba_agent.analytics.customer_lifecycle import (
     compute_pareto_gini_concentration,
     compute_rfm_segmentation,
 )
+from ba_agent.analytics.finance_risk_rootcause import (
+    analyze_three_statements_and_dupont,
+    run_adtributor_root_cause,
+    run_monte_carlo_npv_irr,
+)
 from ba_agent.analytics.forecasting_ml import (
     forecast_seasonal_time_series,
     train_churn_prediction_with_shap,
@@ -140,6 +145,11 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
 
     if any(
         k in q_lower
+        for k in ("杜邦", "dupont", "三表", "蒙特卡洛", "monte carlo", "根因", "下钻", "异动", "adtributor", "root cause")
+    ) or {"baseline_revenue", "actual_revenue"} <= all_cols:
+        return "finance_risk_rootcause"
+    if any(
+        k in q_lower
         for k in ("留存", "同期群", "cohort", "rfm", "ltv", "生命周期", "帕累托", "基尼", "沉睡", "复购")
     ):
         return "customer_lifecycle_growth"
@@ -175,6 +185,11 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
 def build_default_mece_hypotheses(industry: str) -> list[str]:
     """Generate structured MECE analytical hypotheses tailored to the detected industry."""
     mapping = {
+        "finance_risk_rootcause": [
+            "H1 (维度惊奇度定位): 在区域、渠道、品类与城市线级等多维组合中，哪个维度的分布偏移 Jensen-Shannon 散度(Surprise)最高？",
+            "H2 (解释力与交叉罪魁祸首): 哪个单维及二维交叉切片(如 East × Delivery)贡献了最高比例的总异动解释力(Explanatory Power)？",
+            "H3 (财务风险与概率边界): 若涉及财务与投资决策，三表勾稽与五因子杜邦是否闭合？10,000次蒙特卡洛下的 P5 极端回撤(VaR)与盈利概率是否可控？",
+        ],
         "forecasting_ml_shap": [
             "H1 (样本外泛化精度): 必须采用时间先后切分(Holdout Backtest)校验预测 MAPE/RMSE 或流失分类 ROC-AUC，杜绝仅用训练集拟合度夸大预测能力；",
             "H2 (置信边界与风险缓冲): 销量/营收预测需同步输出 80% 与 95% 置信区间供供应链安全库存测算；",
@@ -223,6 +238,43 @@ def synthesize_deterministic_analysis_code(
     _ = (question, error_feedback, attempt)
     primary_table = plan.target_tables[0]
     cols = set(schemas[primary_table])
+
+    if plan.industry_domain == "finance_risk_rootcause" and {
+        "baseline_revenue",
+        "actual_revenue",
+    } <= cols:
+        return f'''```python
+dim_candidates = [
+    c for c in {primary_table}.columns
+    if c not in {{"baseline_revenue", "actual_revenue", "is_iqr_outlier"}}
+]
+rca_rep = run_adtributor_root_cause(
+    {primary_table},
+    dim_cols=dim_candidates,
+    baseline_col="baseline_revenue",
+    actual_col="actual_revenue",
+    top_n=6,
+)
+ANALYSIS_METRICS = {{
+    "total_baseline": rca_rep.total_baseline,
+    "total_actual": rca_rep.total_actual,
+    "total_delta": rca_rep.total_delta,
+    "total_delta_pct": rca_rep.total_delta_pct,
+    "top_single_dimension": rca_rep.top_single_dimension,
+    "top_single_slice": rca_rep.top_single_slice,
+    "top_single_explanatory_power_pct": rca_rep.top_single_explanatory_power_pct,
+    "top_interaction_culprit": rca_rep.top_interaction_culprit,
+    "top_interaction_explanatory_power_pct": rca_rep.top_interaction_explanatory_power_pct,
+}}
+print("=== Adtributor Dimension Surprise (JSD) Ranking ===")
+print(rca_rep.dimension_surprise_ranking.to_string(index=False))
+print("\\n=== Top Root-Cause Anomaly Slices ===")
+print(rca_rep.top_root_cause_slices.to_string(index=False))
+print(
+    f"\\n>>> Pinpointed 2-Way Culprit: {{rca_rep.top_interaction_culprit}} "
+    f"(Explanatory Power={{rca_rep.top_interaction_explanatory_power_pct}}%)"
+)
+```'''
 
     if plan.industry_domain == "forecasting_ml_shap" and {
         "order_date",
@@ -753,6 +805,9 @@ class CodeActBusinessAgent:
         sandbox.namespace["forecast_seasonal_time_series"] = forecast_seasonal_time_series
         sandbox.namespace["train_lightgbm_demand_with_shap"] = train_lightgbm_demand_with_shap
         sandbox.namespace["train_churn_prediction_with_shap"] = train_churn_prediction_with_shap
+        sandbox.namespace["analyze_three_statements_and_dupont"] = analyze_three_statements_and_dupont
+        sandbox.namespace["run_monte_carlo_npv_irr"] = run_monte_carlo_npv_irr
+        sandbox.namespace["run_adtributor_root_cause"] = run_adtributor_root_cause
         try:
             # Stage 0 & Stage 1a: Zero-PII ingestion + Automated Data Hygiene + DuckDB registration
             for spec in tables:
@@ -857,7 +912,7 @@ class CodeActBusinessAgent:
             )
 
             return AgentPipelineResult(
-                version="0.5.0",
+                version="0.6.0",
                 plan=plan,
                 provenance_records=provenance_records,
                 hygiene_reports=hygiene_reports,

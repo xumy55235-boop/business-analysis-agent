@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v0.5.0",
-    [string]$Summary = "第1周第3版迭代(v0.5.0)：上线SARIMAX/Holt-Winters季节性时间序列回测与置信带预测、LightGBM多因子销量回归与会员30天流失预警模型及TreeSHAP正负贡献度量化归因引擎"
+    [string]$Version = "v0.6.0",
+    [string]$Summary = "第1周第4版迭代(v0.6.0)：上线财务三表恒等勾稽与五因子杜邦ROE树状拆解、10,000次向量化蒙特卡洛NPV/IRR风险与Spearman敏感性模拟及Adtributor多维异动根因自动下钻引擎"
 )
 
 $ErrorActionPreference = "Stop"
