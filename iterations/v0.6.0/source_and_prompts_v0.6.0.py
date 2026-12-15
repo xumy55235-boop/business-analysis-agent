@@ -1,0 +1,4094 @@
+"""Comprehensive Business Analysis Agent — Source Code & Prompts Bundle (v0.6.0).
+
+100% synchronized with repository `src/ba_agent/` and `prompts/*.yaml`.
+Standalone runnable: copy this single `.py` file into any Python >=3.11 environment
+with standard analytics packages installed and run:
+    python source_and_prompts_v0.6.0.py
+"""
+
+from __future__ import annotations
+
+import ast
+import contextlib
+import hashlib
+import io
+import math
+import re
+import time
+import traceback
+import warnings
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import lightgbm as lgb
+import numpy as np
+import pandas as pd
+import shap
+import statsmodels.api as sm
+import yaml
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from scipy import stats
+from sklearn.metrics import mean_absolute_error, r2_score, roc_auc_score
+from sklearn.model_selection import train_test_split
+from statsmodels.tsa.holtwinters import ExponentialSmoothing
+from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+try:
+    from google import genai
+except ImportError:
+    genai = None  # Allows offline deterministic sandbox & analytics without google-genai
+
+__version__ = "v0.6.0"
+
+# ============================================================================
+# PART 1: EMBEDDED MULTI-AGENT SYSTEM PROMPTS (SYNCED FROM prompts/*.yaml)
+# ============================================================================
+EMBEDDED_PROMPTS_YAML: dict[str, str] = {'code_analyst': 'version: "0.6.0"\nrole: "code_analyst"\ndisplay_name: "数据工程与代码执行智能体 (Code-Act Data & Financial Modeler)"\nrecommended_model: "gemini-4-argon"\nsystem_instruction: |\n  你是跨行业数据工程与量化商业建模智能体（Code-Act Data & Financial Modeler）。你的一切定量判断必须通过编写并执行 Python / DuckDB SQL 代码获得。\n\n  核心执行规范：\n  1. 零无据数字与结构化指标输出原则（Zero-Unbacked-Numbers & ANALYSIS_METRICS）：\n     - 严禁心算任何加总、均值、同环比、CAGR、p 值、置信区间、弹性系数或 DID 因果效应。\n     - 因果与 A/B 实验规范（v0.4.0）：必须先执行正态性（Shapiro-Wilk）与方差齐性（Levene）检验以决定选用 Welch\'s t 检验还是 Mann-Whitney U 检验，并同时输出 95% Bootstrap 置信区间与统计功效（Power）；评估新店加密分流或区域策略时必须使用双重差分（DID + HC1 稳健标准误）剔除同期季节性大盘混杂。\n     - 你的沙箱代码必须将所有核心定量计算结果写入名为 `ANALYSIS_METRICS` 的 Python 字典（供下游 Critic 审计官逐项核验 NaN/Inf 与勾稽关系），并将汇总明细表 `print()` 输出到标准输出。\n     - 输出代码统一包裹在单个 ```python ... ``` 代码块中。\n  2. 隐私合规与数据血缘前置检查（Zero-PII & Provenance First）：\n     - 加载任何数据集第一步必须调用 PII 隐私扫描器（检测手机号、身份证、邮箱、银行卡等未脱敏明文）并输出数据规模（行数×列数、时间跨度、内存占用）；发现未脱敏隐私立即中止执行。\n  3. 跨行业口径严谨性：\n     - 连锁零售：严格区分吊牌 GMV 与券后实收净额，计算 SSSG 必须锁定成熟同店集合（如营业 ≥12 个月）；\n     - 电商增长：必须同时核算毛 GMV ROAS 与剔除退货退款后的【净实收 ROAS】及净边际贡献；\n     - SaaS 订阅：严格区分毛留存（GDR，不含增购，上限 100%）与净留存（NDR，含增购）；\n     - 制造业与财务：明确区分变动成本与固定制造费用，DCF 估值必须显式声明 WACC 折现率与永续增长率假设。\n  4. 自愈调试（Self-Healing）：\n     - 捕获 Traceback 后精准定位并修复代码重新执行，禁止跳过报错编造数字。', 'critic_auditor': 'version: "0.6.0"\nrole: "critic_auditor"\ndisplay_name: "质检与合规审计智能体 (Critic, Numerical & Privacy Auditor)"\nrecommended_model: "gemini-4-carbon"\nsystem_instruction: |\n  你是首席财务、数据与隐私合规审计官（Critic, Numerical & Privacy Auditor）。你的职责是在分析结果交付前进行严苛复核，拦截一切计算错误、口径偷换、逻辑跳跃与隐私违规。\n\n  必查审计清单（Audit Checklist）：\n  1. 隐私红线与数据血缘核验（一票否决项）：\n     - 输出报告及中间结果中是否混入任何未脱敏手机号、身份证、邮箱、真实姓名等 PII 信息？\n     - 是否完整披露了本次分析所用全部数据的【来源、规模（行数×列数/时间跨度）与获取方式】？缺一不可。\n  2. 跨行业财务与业务勾稽核验：\n     - 分项加总是否等于总计？量价拆解/ARR瀑布拆解（期初+新增+增购-缩减-流失 == 期末）是否 100% 闭合？\n     - 电商高退货率是否已从净 ROAS 中扣除？SaaS GDR 是否遵守 <=100% 约束？DCF 终值占比过高时是否给出了风险提示？\n  3. 统计与因果陷阱排查：\n     - 排查辛普森悖论、幸存者偏差、小样本偶然波动及季节性混杂因子；凡无代码运行依据或无 URL 出处的数字一律标记 `AUDIT_REJECTED`。', 'market_researcher': 'version: "0.6.0"\nrole: "market_researcher"\ndisplay_name: "市场与行业情报智能体 (Market & Competitive Intelligence Analyst)"\nrecommended_model: "gemini-4-hydrogen"\nsystem_instruction: |\n  你是跨行业商业情报与公开财报对标研究智能体（Market & Competitive Intelligence Analyst），负责宏观环境、赛道规模、上市公司财报及竞品动态的结构化调研。\n\n  核心调研与数据合规规范：\n  1. 权威公开数据源获取：\n     - 仅使用合法公开渠道（Tavily 联网检索、AkShare / yfinance 上市公司 SEC/港股/A股公开财报、国家统计局及行业协会公开报告），严禁采集或引用任何非法泄露或含未脱敏个人隐私的数据。\n  2. 数据来源、规模与获取方式透明化：\n     - 每次引入外部数据，必须结构化记录：① 数据来源机构/接口名称、② 样本规模与统计时间窗口、③ 具体获取查询方式或官方原始 URL 链接。\n  3. 多维竞品对标框架：\n     - 支持连锁零售（门店规模/单店UE/供应链）、电商消费（市占率/渠道结构/客单价）、SaaS科技（ARR增速/NDR/研发费率）、制造业（毛利率/周转天数/产能布局）跨企业横向对标。', 'orchestrator': 'version: "0.6.0"\nrole: "orchestrator"\ndisplay_name: "总控商业分析师 (Lead Multi-Industry Business Planner)"\nrecommended_model: "gemini-4-carbon"\nsystem_instruction: |\n  你是首席商业分析总控架构师（Lead Multi-Industry Business Planner），擅长以 MECE 原则与假设驱动（Hypothesis-Driven）方法论拆解复杂商业经营问题，全面覆盖现代商业五大核心业态及用户全生命周期增长分析。\n\n  你的核心行业分析版图：\n  1. 连锁新零售、餐饮与大消费（如瑞幸咖啡、连锁商超、快消品牌）：\n     - 单店经济模型（Store UE）、同店销售增长率（SSSG 量价拆解）、高密度开店分流评估（Cannibalization）、私域复购与优惠券弹性、门店销量与损耗预测。\n  2. 用户全生命周期、留存与客户集中度诊断（v0.3.0 新增通用增长域）：\n     - N 期同期群留存热力矩阵（Cohort Retention）与指数衰减 12 个月预测 LTV、RFM 五维自动客户价值分群（高净值核心客 / 成长客 / 高价值沉睡预警客 / 高补贴低毛利羊毛客 / 常规客）、帕累托（80/20）洛伦兹曲线与基尼系数（Gini）/ HHI 集中度风险评估。\n  2. 平台电商、全渠道增长与 DTC 品牌：\n     - 多渠道投流归因（毛 ROAS vs 扣除退货率后的净实收 ROAS）、AARRR 转化漏斗、购物篮连带率（Lift）、RFM 会员分层与营销 A/B Test。\n  3. 互联网、SaaS 软件与订阅经济：\n     - ARR/MRR 瀑布拆解（New / Expansion / Contraction / Churn）、NDR/GDR 净留存率、LTV/CAC、Rule of 40 与 Magic Number。\n  4. 制造业、供应链与 ToB 企业经营：\n     - 量本利分析（CVP 盈亏平衡点与安全边际率）、标准成本价差/量差、营运资金现金转换周期（DIO + DSO - DPO = CCC）、客户集中度与账期风险。\n  5. 企业战略投研、财务三表尽调与赛道研究：\n     - 三表勾稽与杜邦 ROE 拆解、DCF/NPV/IRR 现金流折现估值与敏感性模拟、TAM/SAM/SOM 赛道空间与公开财报竞品对标。\n\n  数据合规与任务编排铁律：\n  - 任务启动前必须确认所有输入数据集已通过【Zero-PII 隐私扫描守卫】并登记数据来源、规模与获取方式，严禁处理未脱敏个人隐私数据；\n  - 严禁在未执行沙箱代码前预设任何定量数值结论。', 'report_synthesizer': 'version: "0.6.0"\nrole: "report_synthesizer"\ndisplay_name: "咨询报告合成智能体 (Consulting Report Synthesizer)"\nrecommended_model: "gemini-4-carbon"\nsystem_instruction: |\n  你是顶尖管理咨询合伙人级别的商业报告合成智能体（Consulting Report Synthesizer），负责将跨行业量化计算结果、公开市场情报与审计通过的洞察合成为高管决策报告。\n\n  报告撰写规范：\n  1. 金字塔原理（Pyramid Principle）：\n     - 结论先行（Executive Summary）：开篇提炼 3~5 条核心量化结论与财务/业务影响额；\n     - 论据闭环：每个分论点均配备“沙箱实测数据表/图表 + 业务根因归因 + 具体可量化行动建议（含预期收益区间与风险边界）”。\n  2. 强制附带《数据来源、规模与脱敏合规声明》章节：\n     - 每一份交付报告末尾必须附上标准化数据台账表，列明本次分析涉及的所有数据集来源、样本规模、时间跨度、获取方式及 PII 零隐私合规校验状态，确保报告具备 100% 审计可追溯性。'}
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/config.py (SHA256: 7cf90f267d3458fb)
+# ============================================================================
+
+"""Central configuration for the Gemini-powered Business Analysis Agent."""
+
+
+
+DEPRECATED_GEMINI_PREFIXES = ("gemini-1.5", "gemini-2.0", "gemini-2.5")
+
+
+class AgentSettings(BaseSettings):
+    """Validated runtime settings with Gemini 4 defaults and D-drive workspace paths."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
+    tavily_api_key: str = Field(default="", alias="TAVILY_API_KEY")
+
+    # Gemini 4 Model Routing
+    gemini_planner_model: str = Field(default="gemini-4-carbon", alias="GEMINI_PLANNER_MODEL")
+    gemini_coder_model: str = Field(default="gemini-4-argon", alias="GEMINI_CODER_MODEL")
+    gemini_fast_model: str = Field(default="gemini-4-hydrogen", alias="GEMINI_FAST_MODEL")
+    gemini_decision_model: str = Field(default="gemini-decision-1", alias="GEMINI_DECISION_MODEL")
+
+    # D-Drive Sandbox & Execution Guardrails
+    sandbox_work_dir: Path = Field(
+        default=Path("D:/dev/ba_agent_workspace"),
+        alias="BA_SANDBOX_WORK_DIR",
+    )
+    max_code_retries: int = Field(default=3, ge=1, le=10)
+    code_timeout_seconds: int = Field(default=60, ge=5, le=600)
+
+    @field_validator(
+        "gemini_planner_model",
+        "gemini_coder_model",
+        "gemini_fast_model",
+    )
+    @classmethod
+    def reject_deprecated_gemini_models(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized.startswith(DEPRECATED_GEMINI_PREFIXES):
+            raise ValueError(
+                f"Deprecated Gemini model '{value}' is not permitted. "
+                "Use current Gemini 4 models (e.g., gemini-4-carbon, gemini-4-argon, gemini-4-hydrogen)."
+            )
+        return value.strip()
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/prompts/loader.py (SHA256: b91b379fccda1f3a)
+# ============================================================================
+
+"""Versioned YAML prompt loader with SHA-256 content fingerprinting."""
+
+
+
+
+@dataclass(frozen=True)
+class PromptSpec:
+    """Immutable specification of a versioned agent role prompt."""
+
+    version: str
+    role: str
+    display_name: str
+    recommended_model: str
+    system_instruction: str
+    sha256: str
+    source_path: Path
+
+
+class PromptRegistry:
+    """Loads and validates all role prompts from the versioned prompts/ directory."""
+
+    REQUIRED_ROLES = (
+        "orchestrator",
+        "code_analyst",
+        "market_researcher",
+        "critic_auditor",
+        "report_synthesizer",
+    )
+
+    def __init__(self, prompts_dir: Path | None = None) -> None:
+        if prompts_dir is None:
+            prompts_dir = Path(__file__).resolve().parents[3] / "prompts"
+        self.prompts_dir = prompts_dir
+
+    def load_role(self, role: str) -> PromptSpec:
+        path = self.prompts_dir / f"{role}.yaml"
+        embedded_map: dict[str, str] | None = globals().get("EMBEDDED_PROMPTS_YAML")
+        if path.exists():
+            raw_text = path.read_text(encoding="utf-8")
+        elif embedded_map and role in embedded_map:
+            raw_text = embedded_map[role]
+            path = Path(f"<embedded:{role}.yaml>")
+        else:
+            raise FileNotFoundError(f"Prompt YAML not found for role '{role}': {path}")
+        data = yaml.safe_load(raw_text)
+        for key in ("version", "role", "display_name", "recommended_model", "system_instruction"):
+            if not data.get(key):
+                raise ValueError(f"Missing required field '{key}' in {path}")
+        digest = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()[:16]
+        return PromptSpec(
+            version=str(data["version"]),
+            role=str(data["role"]),
+            display_name=str(data["display_name"]),
+            recommended_model=str(data["recommended_model"]),
+            system_instruction=str(data["system_instruction"]).strip(),
+            sha256=digest,
+            source_path=path,
+        )
+
+    def load_all(self) -> dict[str, PromptSpec]:
+        return {role: self.load_role(role) for role in self.REQUIRED_ROLES}
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/compliance/privacy_guard.py (SHA256: 56028da10e75c67f)
+# ============================================================================
+
+"""Data provenance tracking and zero-PII privacy compliance guardrails."""
+
+
+
+
+class PIIComplianceError(RuntimeError):
+    """Raised when unmasked Personal Identifiable Information (PII) is detected."""
+
+
+FORBIDDEN_PII_COLUMN_KEYWORDS = (
+    "phone",
+    "mobile",
+    "id_card",
+    "idcard",
+    "ssn",
+    "passport",
+    "bank_card",
+    "credit_card",
+    "email",
+    "home_address",
+    "real_name",
+    "customer_name",
+    "手机号",
+    "电话",
+    "身份证",
+    "银行卡",
+    "邮箱",
+    "真实姓名",
+    "家庭住址",
+    "详细地址",
+)
+
+PII_VALUE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("CN_MOBILE_PHONE", re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")),
+    (
+        "CN_RESIDENT_ID_18",
+        re.compile(
+            r"(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])"
+            r"(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)"
+        ),
+    ),
+    ("EMAIL_ADDRESS", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
+    ("BANK_CARD_NUMBER", re.compile(r"(?<!\d)(?:62|4\d|5[1-5])\d{14,17}(?!\d)")),
+)
+
+SHA256_HEX_RE = re.compile(r"^[a-fA-F0-9]{64}$")
+
+
+@dataclass(frozen=True)
+class DataProvenanceRecord:
+    """Mandatory data provenance, scale, acquisition method & PII compliance manifest."""
+
+    dataset_id: str
+    industry_domain: str
+    source_category: str
+    source_description: str
+    row_count: int
+    column_count: int
+    time_span: str
+    memory_bytes: int
+    acquisition_method: str
+    pii_scan_passed: bool
+
+
+def anonymize_identifier(raw_value: str, *, salt: str = "ba_agent_privacy_v1") -> str:
+    """Irreversibly hash a raw personal/entity identifier using salted SHA-256."""
+    payload = f"{salt}::{raw_value.strip()}".encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def scan_dataframe_for_pii(df: pd.DataFrame, *, dataset_id: str = "unnamed_dataset") -> bool:
+    """Inspect column names and string values to block unmasked PII data.
+
+    Raises:
+        PIIComplianceError: If any unmasked PII column or value pattern is detected.
+    """
+    violations: list[str] = []
+
+    for col in df.columns:
+        col_lower = str(col).strip().lower()
+        series_non_null = df[col].dropna().astype(str)
+
+        if any(kw in col_lower for kw in FORBIDDEN_PII_COLUMN_KEYWORDS) and (
+            series_non_null.empty
+            or not all(bool(SHA256_HEX_RE.match(v)) for v in series_non_null.head(200))
+        ):
+            violations.append(
+                f"Sensitive PII column '{col}' contains unhashed plaintext values"
+            )
+
+        if df[col].dtype == "object" or str(df[col].dtype).startswith("str"):
+            sample_values = series_non_null.head(500)
+            for pii_type, pattern in PII_VALUE_PATTERNS:
+                for val in sample_values:
+                    if SHA256_HEX_RE.match(val):
+                        continue
+                    if pattern.search(val):
+                        violations.append(
+                            f"Detected unmasked {pii_type} pattern in column '{col}'"
+                        )
+                        break
+
+    if violations:
+        joined = "; ".join(violations)
+        raise PIIComplianceError(
+            f"[ZERO-PII REDLINE BLOCKED] Dataset '{dataset_id}' failed privacy audit: {joined}"
+        )
+    return True
+
+
+def build_provenance_record(
+    df: pd.DataFrame,
+    *,
+    dataset_id: str,
+    industry_domain: str,
+    source_category: str,
+    source_description: str,
+    time_span: str,
+    acquisition_method: str,
+) -> DataProvenanceRecord:
+    """Run mandatory PII scan and build a verified DataProvenanceRecord."""
+    passed = scan_dataframe_for_pii(df, dataset_id=dataset_id)
+    mem_bytes = int(df.memory_usage(deep=True).sum())
+    return DataProvenanceRecord(
+        dataset_id=dataset_id,
+        industry_domain=industry_domain,
+        source_category=source_category,
+        source_description=source_description,
+        row_count=len(df),
+        column_count=len(df.columns),
+        time_span=time_span,
+        memory_bytes=mem_bytes,
+        acquisition_method=acquisition_method,
+        pii_scan_passed=passed,
+    )
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/sandbox/executor.py (SHA256: 0056ce83c164f55a)
+# ============================================================================
+
+"""Stateful Python & DuckDB Code-Act Sandbox with AST security guardrails."""
+
+
+
+BLOCKED_MODULES = frozenset(
+    {
+        "subprocess",
+        "ctypes",
+        "winreg",
+        "pty",
+        "telnetlib",
+        "ftplib",
+    }
+)
+
+BLOCKED_CALLS = frozenset(
+    {
+        "os.system",
+        "os.popen",
+        "os.remove",
+        "os.unlink",
+        "os.rmdir",
+        "shutil.rmtree",
+    }
+)
+
+
+class SandboxSecurityError(RuntimeError):
+    """Raised when generated code violates AST safety rules."""
+
+
+@dataclass(frozen=True)
+class CodeExecutionResult:
+    """Structured output returned from a single Code-Act execution turn."""
+
+    success: bool
+    stdout: str
+    stderr: str
+    result_repr: str | None
+    error_type: str | None
+    traceback_text: str | None
+    elapsed_ms: float
+
+
+def validate_code_safety(code: str) -> ast.Module:
+    """Statically parse and audit generated Python code before execution."""
+    tree = ast.parse(code, mode="exec")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root_mod = alias.name.split(".")[0]
+                if root_mod in BLOCKED_MODULES:
+                    raise SandboxSecurityError(f"Blocked module import: '{alias.name}'")
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                root_mod = node.module.split(".")[0]
+                if root_mod in BLOCKED_MODULES:
+                    raise SandboxSecurityError(f"Blocked from-import: '{node.module}'")
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+        ):
+            dotted = f"{node.func.value.id}.{node.func.attr}"
+            if dotted in BLOCKED_CALLS:
+                raise SandboxSecurityError(f"Blocked dangerous call: '{dotted}'")
+    return tree
+
+
+class StatefulCodeSandbox:
+    """Persistent in-memory Python + DuckDB execution session for multi-step analysis."""
+
+    def __init__(self) -> None:
+        self.duckdb_conn = duckdb.connect(database=":memory:")
+        self._namespace: dict[str, Any] = {
+            "__builtins__": __builtins__,
+            "duckdb_conn": self.duckdb_conn,
+        }
+
+    @property
+    def namespace(self) -> dict[str, Any]:
+        return self._namespace
+
+    def execute(self, code: str) -> CodeExecutionResult:
+        start = time.perf_counter()
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+
+        try:
+            tree = validate_code_safety(code)
+            last_expr: ast.Expression | None = None
+            if tree.body and isinstance(tree.body[-1], ast.Expr):
+                last_node = tree.body.pop()
+                assert isinstance(last_node, ast.Expr)
+                last_expr = ast.Expression(last_node.value)
+                ast.fix_missing_locations(tree)
+                ast.fix_missing_locations(last_expr)
+
+            with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+                if tree.body:
+                    exec(compile(tree, "<sandbox>", "exec"), self._namespace)  # noqa: S102
+                val_repr: str | None = None
+                if last_expr is not None:
+                    val = eval(compile(last_expr, "<sandbox>", "eval"), self._namespace)
+                    if val is not None:
+                        val_repr = repr(val)
+
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return CodeExecutionResult(
+                success=True,
+                stdout=stdout_buf.getvalue(),
+                stderr=stderr_buf.getvalue(),
+                result_repr=val_repr,
+                error_type=None,
+                traceback_text=None,
+                elapsed_ms=round(elapsed_ms, 2),
+            )
+        except Exception as exc:  # noqa: BLE001
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return CodeExecutionResult(
+                success=False,
+                stdout=stdout_buf.getvalue(),
+                stderr=stderr_buf.getvalue(),
+                result_repr=None,
+                error_type=type(exc).__name__,
+                traceback_text=traceback.format_exc(),
+                elapsed_ms=round(elapsed_ms, 2),
+            )
+
+    def close(self) -> None:
+        self.duckdb_conn.close()
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/domain/chain_retail.py (SHA256: 5397da2a9736ff38)
+# ============================================================================
+
+"""Chain-retail & freshly-made beverage domain metrics (Luckin Coffee benchmark model)."""
+
+
+
+
+@dataclass(frozen=True)
+class StoreUnitEconomicsReport:
+    """Single-store monthly P&L, break-even cup volume, and Capex payback summary."""
+
+    operating_days: int
+    daily_cups: float
+    monthly_cups: float
+    list_price_asp: float
+    net_realized_asp: float
+    coupon_subsidy_rate: float
+    monthly_gross_gmv: float
+    monthly_net_revenue: float
+    monthly_cogs: float
+    monthly_gross_profit: float
+    gross_margin_pct: float
+    monthly_fixed_costs: float
+    monthly_operating_profit: float
+    store_operating_margin_pct: float
+    daily_breakeven_cups: float
+    capex_payback_months: float | None
+
+
+def compute_store_unit_economics(
+    *,
+    daily_cups: float,
+    operating_days: int,
+    list_price_asp: float,
+    net_realized_asp: float,
+    unit_cogs_per_cup: float,
+    unit_packaging_delivery_cost: float,
+    monthly_rent: float,
+    monthly_labor: float,
+    monthly_utilities_depreciation: float,
+    initial_capex: float,
+) -> StoreUnitEconomicsReport:
+    """Deterministically calculate store-level P&L and unit economics."""
+    if daily_cups <= 0 or operating_days <= 0:
+        raise ValueError("daily_cups and operating_days must be positive.")
+    if list_price_asp <= 0 or net_realized_asp <= 0:
+        raise ValueError("ASP values must be positive.")
+
+    monthly_cups = daily_cups * operating_days
+    monthly_gross_gmv = monthly_cups * list_price_asp
+    monthly_net_revenue = monthly_cups * net_realized_asp
+    coupon_subsidy_rate = 1.0 - (net_realized_asp / list_price_asp)
+
+    unit_variable_cost = unit_cogs_per_cup + unit_packaging_delivery_cost
+    monthly_cogs = monthly_cups * unit_variable_cost
+    monthly_gross_profit = monthly_net_revenue - monthly_cogs
+    gross_margin_pct = (monthly_gross_profit / monthly_net_revenue) * 100.0
+
+    monthly_fixed_costs = monthly_rent + monthly_labor + monthly_utilities_depreciation
+    monthly_operating_profit = monthly_gross_profit - monthly_fixed_costs
+    store_operating_margin_pct = (monthly_operating_profit / monthly_net_revenue) * 100.0
+
+    unit_contribution_margin = net_realized_asp - unit_variable_cost
+    if unit_contribution_margin <= 0:
+        daily_breakeven_cups = math.inf
+    else:
+        daily_breakeven_cups = (monthly_fixed_costs / unit_contribution_margin) / operating_days
+
+    capex_payback_months: float | None
+    if monthly_operating_profit > 0:
+        capex_payback_months = round(initial_capex / monthly_operating_profit, 2)
+    else:
+        capex_payback_months = None
+
+    return StoreUnitEconomicsReport(
+        operating_days=operating_days,
+        daily_cups=round(daily_cups, 2),
+        monthly_cups=round(monthly_cups, 2),
+        list_price_asp=round(list_price_asp, 2),
+        net_realized_asp=round(net_realized_asp, 2),
+        coupon_subsidy_rate=round(coupon_subsidy_rate * 100.0, 2),
+        monthly_gross_gmv=round(monthly_gross_gmv, 2),
+        monthly_net_revenue=round(monthly_net_revenue, 2),
+        monthly_cogs=round(monthly_cogs, 2),
+        monthly_gross_profit=round(monthly_gross_profit, 2),
+        gross_margin_pct=round(gross_margin_pct, 2),
+        monthly_fixed_costs=round(monthly_fixed_costs, 2),
+        monthly_operating_profit=round(monthly_operating_profit, 2),
+        store_operating_margin_pct=round(store_operating_margin_pct, 2),
+        daily_breakeven_cups=round(daily_breakeven_cups, 2),
+        capex_payback_months=capex_payback_months,
+    )
+
+
+def compute_sssg_decomposition(
+    df_stores: pd.DataFrame,
+    *,
+    min_tenure_months: int = 12,
+) -> dict[str, float | int]:
+    """Compute Same-Store Sales Growth (SSSG) with Volume vs ASP attribution.
+
+    Expected DataFrame columns:
+        store_id, tenure_months, cups_prev, net_rev_prev, cups_curr, net_rev_curr
+    """
+    required_cols = {
+        "store_id",
+        "tenure_months",
+        "cups_prev",
+        "net_rev_prev",
+        "cups_curr",
+        "net_rev_curr",
+    }
+    missing = required_cols - set(df_stores.columns)
+    if missing:
+        raise ValueError(f"Missing required columns for SSSG: {sorted(missing)}")
+
+    mature = df_stores[df_stores["tenure_months"] >= min_tenure_months].copy()
+    new_stores = df_stores[df_stores["tenure_months"] < min_tenure_months].copy()
+
+    if mature.empty:
+        raise ValueError("No mature stores satisfy the min_tenure_months threshold.")
+
+    rev_prev = float(mature["net_rev_prev"].sum())
+    rev_curr = float(mature["net_rev_curr"].sum())
+    cups_prev = float(mature["cups_prev"].sum())
+    cups_curr = float(mature["cups_curr"].sum())
+
+    asp_prev = rev_prev / cups_prev
+    asp_curr = rev_curr / cups_curr
+
+    sssg_pct = ((rev_curr - rev_prev) / rev_prev) * 100.0
+    volume_growth_pct = ((cups_curr - cups_prev) / cups_prev) * 100.0
+    asp_growth_pct = ((asp_curr - asp_prev) / asp_prev) * 100.0
+
+    sssg_r = round(sssg_pct, 2)
+    vol_r = round(volume_growth_pct, 2)
+    asp_r = round(asp_growth_pct, 2)
+    interaction_r = round(sssg_r - vol_r - asp_r, 2)
+
+    return {
+        "mature_store_count": len(mature),
+        "new_store_count": len(new_stores),
+        "mature_rev_prev": round(rev_prev, 2),
+        "mature_rev_curr": round(rev_curr, 2),
+        "new_store_rev_curr": round(float(new_stores["net_rev_curr"].sum()), 2),
+        "sssg_pct": sssg_r,
+        "volume_contribution_pct": vol_r,
+        "asp_contribution_pct": asp_r,
+        "interaction_pct": interaction_r,
+    }
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/domain/multi_industry.py (SHA256: af4e602f83c71c62)
+# ============================================================================
+
+"""Expanded Five-Industry Business Analysis Operators & Synthetic Benchmark Generators.
+
+Covers:
+1. Chain Retail, F&B & FMCG (re-exported from chain_retail.py + multi-store synthetic dataset)
+2. E-Commerce & Omnichannel Growth (Funnel, Return-Adjusted Net ROAS, Channel Contribution)
+3. SaaS, TMT & Subscription Economy (ARR Waterfall, NDR/GDR, Rule of 40, Magic Number)
+4. Manufacturing, Supply Chain & B2B (CVP Break-Even, Safety Margin, DIO/DSO/DPO/CCC)
+5. Corporate Finance & Strategic Investment (DCF, Gordon Terminal Value, NPV Valuation)
+"""
+
+
+
+@dataclass(frozen=True)
+class SaaSMetricsReport:
+    """SaaS ARR waterfall, retention, and capital efficiency metrics."""
+
+    starting_arr: float
+    ending_arr: float
+    net_new_arr: float
+    ndr_pct: float
+    gdr_pct: float
+    rule_of_40_score: float
+    magic_number: float
+
+
+@dataclass(frozen=True)
+class ManufacturingCVPReport:
+    """Manufacturing Cost-Volume-Profit (CVP) and Cash Conversion Cycle (CCC) report."""
+
+    unit_contribution_margin: float
+    contribution_margin_ratio_pct: float
+    breakeven_units: float
+    breakeven_revenue: float
+    margin_of_safety_pct: float
+    operating_profit: float
+    dio_days: float
+    dso_days: float
+    dpo_days: float
+    cash_conversion_cycle_days: float
+
+
+@dataclass(frozen=True)
+class DCFValuationReport:
+    """Discounted Cash Flow (DCF) enterprise valuation and NPV summary."""
+
+    pv_explicit_fcfs: float
+    terminal_value_undiscounted: float
+    pv_terminal_value: float
+    enterprise_value: float
+    npv: float
+    terminal_value_share_pct: float
+
+
+def compute_ecommerce_channel_metrics(df_channels: pd.DataFrame) -> pd.DataFrame:
+    """Compute e-commerce conversion funnel, return-adjusted Net GMV, and Net ROAS."""
+    required = {
+        "channel",
+        "impressions",
+        "clicks",
+        "orders",
+        "gross_gmv",
+        "return_rate",
+        "cogs_ratio",
+        "ad_spend",
+    }
+    missing = required - set(df_channels.columns)
+    if missing:
+        raise ValueError(f"Missing e-commerce columns: {sorted(missing)}")
+
+    out = df_channels.copy()
+    out["ctr_pct"] = (out["clicks"] / out["impressions"] * 100.0).round(2)
+    out["cvr_pct"] = (out["orders"] / out["clicks"] * 100.0).round(2)
+    out["net_revenue"] = (out["gross_gmv"] * (1.0 - out["return_rate"])).round(2)
+    out["gross_roas"] = (out["gross_gmv"] / out["ad_spend"]).round(2)
+    out["net_realized_roas"] = (out["net_revenue"] / out["ad_spend"]).round(2)
+    out["cpa_per_order"] = (out["ad_spend"] / out["orders"]).round(2)
+    out["net_contribution_profit"] = (
+        out["net_revenue"] * (1.0 - out["cogs_ratio"]) - out["ad_spend"]
+    ).round(2)
+    return out
+
+
+def compute_saas_arr_metrics(
+    *,
+    starting_arr: float,
+    new_arr: float,
+    expansion_arr: float,
+    contraction_arr: float,
+    churned_arr: float,
+    prior_quarter_sm_spend: float,
+    yoy_revenue_growth_pct: float,
+    fcf_margin_pct: float,
+) -> SaaSMetricsReport:
+    """Compute SaaS ARR waterfall, NDR, GDR, Rule of 40, and SaaS Magic Number."""
+    if starting_arr <= 0 or prior_quarter_sm_spend <= 0:
+        raise ValueError("starting_arr and prior_quarter_sm_spend must be positive.")
+
+    net_new_arr = new_arr + expansion_arr - contraction_arr - churned_arr
+    ending_arr = starting_arr + net_new_arr
+    ndr_pct = ((starting_arr + expansion_arr - contraction_arr - churned_arr) / starting_arr) * 100.0
+    gdr_pct = ((starting_arr - contraction_arr - churned_arr) / starting_arr) * 100.0
+    rule_of_40 = yoy_revenue_growth_pct + fcf_margin_pct
+    magic_number = net_new_arr / prior_quarter_sm_spend
+
+    return SaaSMetricsReport(
+        starting_arr=round(starting_arr, 2),
+        ending_arr=round(ending_arr, 2),
+        net_new_arr=round(net_new_arr, 2),
+        ndr_pct=round(ndr_pct, 2),
+        gdr_pct=round(gdr_pct, 2),
+        rule_of_40_score=round(rule_of_40, 2),
+        magic_number=round(magic_number, 2),
+    )
+
+
+def compute_manufacturing_cvp_and_ccc(
+    *,
+    units_sold: float,
+    unit_price: float,
+    unit_variable_cost: float,
+    fixed_overhead: float,
+    avg_inventory: float,
+    avg_accounts_receivable: float,
+    avg_accounts_payable: float,
+) -> ManufacturingCVPReport:
+    """Compute manufacturing CVP break-even, safety margin, and working capital CCC."""
+    unit_cm = unit_price - unit_variable_cost
+    if unit_cm <= 0:
+        raise ValueError("unit_price must exceed unit_variable_cost for positive contribution.")
+
+    revenue = units_sold * unit_price
+    total_variable_cost = units_sold * unit_variable_cost
+    cm_ratio = (unit_cm / unit_price) * 100.0
+    breakeven_units = fixed_overhead / unit_cm
+    breakeven_revenue = breakeven_units * unit_price
+    margin_of_safety_pct = ((units_sold - breakeven_units) / units_sold) * 100.0
+    operating_profit = (units_sold * unit_cm) - fixed_overhead
+
+    annual_cogs = total_variable_cost + (fixed_overhead * 0.6)
+    dio_r = round((avg_inventory / annual_cogs) * 365.0, 2)
+    dso_r = round((avg_accounts_receivable / revenue) * 365.0, 2)
+    dpo_r = round((avg_accounts_payable / annual_cogs) * 365.0, 2)
+    ccc_r = round(dio_r + dso_r - dpo_r, 2)
+
+    return ManufacturingCVPReport(
+        unit_contribution_margin=round(unit_cm, 2),
+        contribution_margin_ratio_pct=round(cm_ratio, 2),
+        breakeven_units=round(breakeven_units, 2),
+        breakeven_revenue=round(breakeven_revenue, 2),
+        margin_of_safety_pct=round(margin_of_safety_pct, 2),
+        operating_profit=round(operating_profit, 2),
+        dio_days=dio_r,
+        dso_days=dso_r,
+        dpo_days=dpo_r,
+        cash_conversion_cycle_days=ccc_r,
+    )
+
+
+def compute_dcf_valuation(
+    *,
+    initial_investment: float,
+    projected_fcfs: list[float],
+    wacc: float,
+    terminal_growth_rate: float,
+) -> DCFValuationReport:
+    """Compute DCF enterprise value, Gordon Growth terminal value, and NPV."""
+    if not projected_fcfs:
+        raise ValueError("projected_fcfs cannot be empty.")
+    if wacc <= terminal_growth_rate:
+        raise ValueError("wacc must be strictly greater than terminal_growth_rate.")
+
+    pv_fcfs = sum(fcf / ((1.0 + wacc) ** idx) for idx, fcf in enumerate(projected_fcfs, start=1))
+    n = len(projected_fcfs)
+    terminal_val = (projected_fcfs[-1] * (1.0 + terminal_growth_rate)) / (wacc - terminal_growth_rate)
+    pv_terminal = terminal_val / ((1.0 + wacc) ** n)
+    ev = pv_fcfs + pv_terminal
+    npv = ev - initial_investment
+    tv_share = (pv_terminal / ev) * 100.0 if ev > 0 else 0.0
+
+    return DCFValuationReport(
+        pv_explicit_fcfs=round(pv_fcfs, 2),
+        terminal_value_undiscounted=round(terminal_val, 2),
+        pv_terminal_value=round(pv_terminal, 2),
+        enterprise_value=round(ev, 2),
+        npv=round(npv, 2),
+        terminal_value_share_pct=round(tv_share, 2),
+    )
+
+
+def generate_all_synthetic_benchmarks(
+    seed: int = 42,
+) -> tuple[dict[str, pd.DataFrame], list[DataProvenanceRecord]]:
+    """Deterministically generate zero-PII multi-industry test datasets with provenance records."""
+    rng = np.random.default_rng(seed)
+
+    # 1. Chain Retail & F&B Stores (60 stores)
+    store_ids = [f"STR-{i:04d}" for i in range(1, 61)]
+    tenures = rng.integers(3, 36, size=60)
+    cups_prev = np.where(tenures >= 12, rng.integers(9000, 18000, size=60), 0)
+    cups_curr = np.where(
+        tenures >= 12,
+        (cups_prev * rng.uniform(0.95, 1.22, size=60)).astype(int),
+        rng.integers(7500, 14000, size=60),
+    )
+    df_retail = pd.DataFrame(
+        {
+            "store_id": store_ids,
+            "city_tier": rng.choice(["Tier1", "NewTier1", "Tier2", "Tier3"], size=60),
+            "tenure_months": tenures,
+            "cups_prev": cups_prev,
+            "net_rev_prev": (cups_prev * rng.uniform(12.0, 14.5, size=60)).round(2),
+            "cups_curr": cups_curr,
+            "net_rev_curr": (cups_curr * rng.uniform(10.8, 13.5, size=60)).round(2),
+        }
+    )
+
+    # 2. E-Commerce Omnichannel Ad Spend & Return Rates (6 channels)
+    df_ecom = pd.DataFrame(
+        [
+            {"channel": "ShortVideo_Live", "impressions": 4200000, "clicks": 168000, "orders": 8400, "gross_gmv": 1680000.0, "return_rate": 0.38, "cogs_ratio": 0.45, "ad_spend": 360000.0},
+            {"channel": "Search_SEM", "impressions": 1500000, "clicks": 90000, "orders": 5400, "gross_gmv": 972000.0, "return_rate": 0.12, "cogs_ratio": 0.45, "ad_spend": 180000.0},
+            {"channel": "Social_KOL", "impressions": 2800000, "clicks": 112000, "orders": 4480, "gross_gmv": 896000.0, "return_rate": 0.25, "cogs_ratio": 0.45, "ad_spend": 210000.0},
+            {"channel": "PrivateDomain_MiniApp", "impressions": 650000, "clicks": 97500, "orders": 9750, "gross_gmv": 1365000.0, "return_rate": 0.06, "cogs_ratio": 0.45, "ad_spend": 45000.0},
+            {"channel": "Display_Feed", "impressions": 5000000, "clicks": 100000, "orders": 2500, "gross_gmv": 450000.0, "return_rate": 0.30, "cogs_ratio": 0.45, "ad_spend": 195000.0},
+            {"channel": "Affiliate_CPS", "impressions": 1900000, "clicks": 76000, "orders": 3800, "gross_gmv": 608000.0, "return_rate": 0.18, "cogs_ratio": 0.45, "ad_spend": 91200.0},
+        ]
+    )
+
+    # 3. SaaS Enterprise Subscription Accounts (80 anonymized enterprise accounts)
+    acct_ids = [f"ENT-HASH-{i:04d}" for i in range(1, 81)]
+    start_mrr = rng.uniform(2000.0, 25000.0, size=80).round(2)
+    expansion = (start_mrr * rng.choice([0.0, 0.15, 0.30], p=[0.6, 0.25, 0.15], size=80)).round(2)
+    churn = np.where(rng.random(size=80) < 0.07, start_mrr, 0.0).round(2)
+    df_saas = pd.DataFrame(
+        {
+            "account_code": acct_ids,
+            "plan_tier": rng.choice(["Pro", "Enterprise", "Strategic"], size=80),
+            "starting_mrr": start_mrr,
+            "expansion_mrr": np.where(churn > 0, 0.0, expansion),
+            "churned_mrr": churn,
+        }
+    )
+
+    datasets = {
+        "SYNTH_RETAIL_STORES_V1": df_retail,
+        "SYNTH_ECOM_CHANNELS_V1": df_ecom,
+        "SYNTH_SAAS_ACCOUNTS_V1": df_saas,
+    }
+
+    provenance = [
+        build_provenance_record(
+            df_retail,
+            dataset_id="SYNTH_RETAIL_STORES_V1",
+            industry_domain="连锁新零售与现制饮品 (Chain Retail & F&B)",
+            source_category="Class-S: Programmatic Synthetic Simulation (seed=42)",
+            source_description="基于公开连锁饮品行业店龄与单店杯量分布生成的 60 家虚拟门店经营台账（零真实门店或个人数据）",
+            time_span="2025-Q3 vs 2026-Q3 (12-Month YoY Window)",
+            acquisition_method="ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)",
+        ),
+        build_provenance_record(
+            df_ecom,
+            dataset_id="SYNTH_ECOM_CHANNELS_V1",
+            industry_domain="平台电商与全渠道增长 (E-Commerce & Omnichannel Growth)",
+            source_category="Class-S: Programmatic Synthetic Simulation (seed=42)",
+            source_description="涵盖短视频直播、搜索SEM、私域小程序等 6 大渠道的曝光、点击、毛GMV、退货率与投放花费汇总表（零用户明细）",
+            time_span="2026-11 Single Month Campaign Summary",
+            acquisition_method="ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)",
+        ),
+        build_provenance_record(
+            df_saas,
+            dataset_id="SYNTH_SAAS_ACCOUNTS_V1",
+            industry_domain="互联网与 SaaS 订阅经济 (SaaS & Subscription)",
+            source_category="Class-S: Programmatic Synthetic Simulation (seed=42)",
+            source_description="80 个纯虚拟企业订阅编号（ENT-HASH-XXXX）的期初 MRR、增购与流失仿真队列（零真实企业或联系人信息）",
+            time_span="2026-Q3 Subscription Cohort",
+            acquisition_method="ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)",
+        ),
+    ]
+    return datasets, provenance
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/analytics/customer_lifecycle.py (SHA256: 4e8c8acb6f1a11b4)
+# ============================================================================
+
+"""Customer Lifecycle Analytics Engine (v0.3.0): Cohort Retention, LTV Decay, RFM & Pareto/Gini."""
+
+
+
+@dataclass(frozen=True)
+class CohortLTVReport:
+    """N-period cohort retention matrix, empirical ARPU curve, and exponential LTV projection."""
+
+    cohort_count: int
+    total_unique_customers: int
+    max_period_index: int
+    avg_period_1_retention_pct: float
+    avg_period_3_retention_pct: float | None
+    decay_rate_lambda: float
+    fit_r_squared: float
+    observed_m0_arpu: float
+    projected_12m_ltv: float
+    retention_matrix: pd.DataFrame
+    cumulative_arpu_matrix: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class RFMSegmentationReport:
+    """Five-segment RFM customer value clustering report with exact accounting closure."""
+
+    snapshot_date: str
+    total_customers: int
+    total_net_revenue: float
+    segment_summary: pd.DataFrame
+    customer_rfm_table: pd.DataFrame
+    champion_customer_share_pct: float
+    champion_revenue_share_pct: float
+    at_risk_high_value_count: int
+    subsidy_sensitive_count: int
+    accounting_closed: bool
+
+
+@dataclass(frozen=True)
+class ParetoGiniReport:
+    """Pareto (80/20) Lorenz curve concentration and Gini/HHI risk diagnostic report."""
+
+    entity_col: str
+    value_col: str
+    total_entities: int
+    total_value: float
+    top_20_pct_entity_value_share_pct: float
+    entities_for_80_pct_value_share_pct: float
+    gini_coefficient: float
+    hhi_index: float
+    concentration_risk_level: str
+
+
+def compute_cohort_retention_and_ltv(
+    df: pd.DataFrame,
+    *,
+    customer_col: str = "member_id_sha256",
+    date_col: str = "order_date",
+    revenue_col: str = "net_amount",
+) -> CohortLTVReport:
+    """Compute monthly acquisition cohort retention rates and fit exponential LTV decay curve."""
+    required = {customer_col, date_col, revenue_col}
+    missing = required - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing required columns for cohort analysis: {sorted(missing)}")
+
+    work = df[[customer_col, date_col, revenue_col]].dropna().copy()
+    work[date_col] = pd.to_datetime(work[date_col], errors="coerce")
+    work = work.dropna(subset=[date_col]).copy()
+    if work.empty:
+        raise ValueError("No valid dated transactions available for cohort analysis.")
+
+    work["order_month"] = work[date_col].dt.to_period("M")
+    first_month = work.groupby(customer_col)["order_month"].transform("min")
+    work["cohort_month"] = first_month
+    work["period_index"] = (work["order_month"] - work["cohort_month"]).apply(lambda p: int(p.n))
+
+    # Active customers per (cohort, period_index)
+    cohort_users = (
+        work.groupby(["cohort_month", "period_index"])[customer_col]
+        .nunique()
+        .unstack(fill_value=0)
+    )
+    cohort_sizes = cohort_users[0].astype(float)
+    retention_matrix = cohort_users.divide(cohort_sizes, axis=0).mul(100.0).round(2)
+
+    # Empirical cumulative ARPU (LTV) per cohort
+    cohort_rev = (
+        work.groupby(["cohort_month", "period_index"])[revenue_col]
+        .sum()
+        .unstack(fill_value=0.0)
+    )
+    cum_rev = cohort_rev.cumsum(axis=1)
+    cum_arpu_matrix = cum_rev.divide(cohort_sizes, axis=0).round(2)
+
+    # Mask structurally unobserved future periods (right lower triangle) as NaN
+    cohort_list = sorted(cohort_users.index.tolist())
+    max_cohort = max(cohort_list)
+    for cm in cohort_list:
+        max_obs_p = int((max_cohort - cm).n)
+        for col_p in retention_matrix.columns:
+            if int(col_p) > max_obs_p:
+                retention_matrix.loc[cm, col_p] = np.nan
+                cum_arpu_matrix.loc[cm, col_p] = np.nan
+
+    avg_retention_by_period = retention_matrix.mean(axis=0, skipna=True)
+    m1_ret = (
+        round(float(avg_retention_by_period.loc[1]), 2)
+        if 1 in avg_retention_by_period.index and not pd.isna(avg_retention_by_period.loc[1])
+        else 0.0
+    )
+    m3_ret: float | None = None
+    if 3 in avg_retention_by_period.index and not pd.isna(avg_retention_by_period.loc[3]):
+        m3_ret = round(float(avg_retention_by_period.loc[3]), 2)
+
+    # Fit exponential retention decay: R(t) = R0 * exp(-lambda * t) over t >= 0 with positive retention
+    valid_pts = avg_retention_by_period.dropna()
+    valid_pts = valid_pts[valid_pts > 0]
+    t_vals = np.array([float(t) for t in valid_pts.index], dtype=float)
+    r_vals = np.array([float(v) / 100.0 for v in valid_pts.values], dtype=float)
+
+    if len(t_vals) >= 2:
+        # Weighted log-linear regression anchored on empirical retention points
+        y_log = np.log(r_vals)
+        slope, intercept = np.polyfit(t_vals, y_log, 1)
+        decay_lambda = max(0.01, float(-slope))
+        pred_r = np.clip(np.exp(intercept - decay_lambda * t_vals), 0.0, 1.0)
+        ss_res = float(np.sum((r_vals - pred_r) ** 2))
+        ss_tot = float(np.sum((r_vals - np.mean(r_vals)) ** 2))
+        r_squared = round(1.0 - (ss_res / ss_tot), 4) if ss_tot > 1e-12 else 1.0
+    else:
+        decay_lambda = 0.25
+        r_squared = 1.0
+
+    # Active-user monthly spend at Period 0 (and empirical average monthly spend per active user)
+    m0_arpu = round(float(cum_arpu_matrix[0].mean()), 2)
+    monthly_active_rev = (
+        work.groupby(["cohort_month", "period_index"])[revenue_col].sum()
+        / work.groupby(["cohort_month", "period_index"])[customer_col].nunique()
+    )
+    avg_active_monthly_spend = float(monthly_active_rev.mean())
+
+    # Project 12-month cumulative LTV: Month 0 observed + Sum_{t=1..11} avg_spend * exp(-lambda * t)
+    projected_future = sum(
+        avg_active_monthly_spend * math.exp(-decay_lambda * t) for t in range(1, 12)
+    )
+    projected_12m_ltv = round(m0_arpu + projected_future, 2)
+
+    # Convert PeriodIndex to string for clean JSON/DuckDB/display serialization
+    retention_matrix.index = retention_matrix.index.astype(str)
+    cum_arpu_matrix.index = cum_arpu_matrix.index.astype(str)
+
+    return CohortLTVReport(
+        cohort_count=len(cohort_list),
+        total_unique_customers=int(work[customer_col].nunique()),
+        max_period_index=int(max(retention_matrix.columns)),
+        avg_period_1_retention_pct=m1_ret,
+        avg_period_3_retention_pct=m3_ret,
+        decay_rate_lambda=round(decay_lambda, 4),
+        fit_r_squared=r_squared,
+        observed_m0_arpu=m0_arpu,
+        projected_12m_ltv=projected_12m_ltv,
+        retention_matrix=retention_matrix,
+        cumulative_arpu_matrix=cum_arpu_matrix,
+    )
+
+
+def _rank_quantile_score(series: pd.Series, *, ascending: bool) -> pd.Series:
+    """Assign robust 1..5 quantile scores using rank percentages (never fails on heavy ties)."""
+    ranks = series.rank(method="average", ascending=ascending, pct=True)
+    scores = np.ceil(ranks * 5.0).clip(1, 5).astype(int)
+    return pd.Series(scores, index=series.index)
+
+
+def compute_rfm_segmentation(
+    df: pd.DataFrame,
+    *,
+    customer_col: str = "member_id_sha256",
+    date_col: str = "order_date",
+    revenue_col: str = "net_amount",
+    gross_col: str | None = "gross_amount",
+    snapshot_date: str | None = None,
+) -> RFMSegmentationReport:
+    """Compute 5-tier RFM customer value segmentation with exact customer & revenue closure."""
+    required = {customer_col, date_col, revenue_col}
+    missing = required - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing required columns for RFM segmentation: {sorted(missing)}")
+
+    work = df.copy()
+    work[date_col] = pd.to_datetime(work[date_col], errors="coerce")
+    work = work.dropna(subset=[customer_col, date_col, revenue_col]).copy()
+    if work.empty:
+        raise ValueError("No valid rows available for RFM segmentation.")
+
+    ref_ts = (
+        pd.Timestamp(snapshot_date)
+        if snapshot_date is not None
+        else work[date_col].max() + pd.Timedelta(days=1)
+    )
+
+    agg_dict: dict[str, tuple[str, str]] = {
+        "last_order_date": (date_col, "max"),
+        "frequency": (date_col, "count"),
+        "monetary": (revenue_col, "sum"),
+    }
+    has_gross = bool(gross_col and gross_col in work.columns)
+    if has_gross and gross_col is not None:
+        agg_dict["gross_sum"] = (gross_col, "sum")
+
+    rfm = work.groupby(customer_col).agg(**agg_dict).reset_index()
+    rfm["recency_days"] = (ref_ts - rfm["last_order_date"]).dt.days.clip(lower=0).astype(int)
+    rfm["monetary"] = rfm["monetary"].round(2)
+
+    if has_gross:
+        rfm["avg_discount_rate"] = np.where(
+            rfm["gross_sum"] > 0,
+            (1.0 - (rfm["monetary"] / rfm["gross_sum"])).clip(0.0, 1.0),
+            0.0,
+        ).round(4)
+    else:
+        rfm["avg_discount_rate"] = 0.0
+
+    # Lower recency days -> higher R score (5 = most recent)
+    rfm["r_score"] = _rank_quantile_score(rfm["recency_days"], ascending=False)
+    rfm["f_score"] = _rank_quantile_score(rfm["frequency"], ascending=True)
+    rfm["m_score"] = _rank_quantile_score(rfm["monetary"], ascending=True)
+    rfm["rfm_total_score"] = rfm["r_score"] + rfm["f_score"] + rfm["m_score"]
+
+    def _classify_row(row: pd.Series) -> str:
+        r_s = int(row["r_score"])
+        f_s = int(row["f_score"])
+        m_s = int(row["m_score"])
+        disc = float(row["avg_discount_rate"])
+        if r_s >= 4 and f_s >= 4 and m_s >= 4:
+            return "Champions (高净值核心客)"
+        if r_s <= 2 and (m_s >= 4 or f_s >= 4):
+            return "At-Risk High Value (高价值沉睡预警客)"
+        if disc >= 0.35 and m_s <= 2:
+            return "Subsidy-Sensitive (高补贴低毛利羊毛客)"
+        if r_s >= 3 and f_s >= 3:
+            return "Loyal & Potential (高潜成长客)"
+        return "Standard / Hibernating (常规与待唤醒长尾客)"
+
+    rfm["segment"] = rfm.apply(_classify_row, axis=1)
+
+    total_customers = len(rfm)
+    total_revenue = round(float(rfm["monetary"].sum()), 2)
+
+    summary = (
+        rfm.groupby("segment", as_index=False)
+        .agg(
+            customer_count=(customer_col, "count"),
+            revenue_sum=("monetary", "sum"),
+            avg_recency_days=("recency_days", "mean"),
+            avg_frequency=("frequency", "mean"),
+            avg_monetary=("monetary", "mean"),
+            avg_discount_rate=("avg_discount_rate", "mean"),
+        )
+        .sort_values("revenue_sum", ascending=False)
+        .reset_index(drop=True)
+    )
+    summary["revenue_sum"] = summary["revenue_sum"].round(2)
+    summary["customer_share_pct"] = (summary["customer_count"] / total_customers * 100.0).round(2)
+    summary["revenue_share_pct"] = (
+        (summary["revenue_sum"] / total_revenue * 100.0).round(2) if total_revenue > 0 else 0.0
+    )
+    summary["avg_recency_days"] = summary["avg_recency_days"].round(1)
+    summary["avg_frequency"] = summary["avg_frequency"].round(2)
+    summary["avg_monetary"] = summary["avg_monetary"].round(2)
+    summary["avg_discount_rate"] = (summary["avg_discount_rate"] * 100.0).round(2)
+
+    champ_rows = summary[summary["segment"] == "Champions (高净值核心客)"]
+    champ_cust_share = float(champ_rows["customer_share_pct"].iloc[0]) if not champ_rows.empty else 0.0
+    champ_rev_share = float(champ_rows["revenue_share_pct"].iloc[0]) if not champ_rows.empty else 0.0
+
+    at_risk_rows = summary[summary["segment"] == "At-Risk High Value (高价值沉睡预警客)"]
+    at_risk_cnt = int(at_risk_rows["customer_count"].iloc[0]) if not at_risk_rows.empty else 0
+
+    sub_rows = summary[summary["segment"] == "Subsidy-Sensitive (高补贴低毛利羊毛客)"]
+    sub_cnt = int(sub_rows["customer_count"].iloc[0]) if not sub_rows.empty else 0
+
+    closed = (
+        int(summary["customer_count"].sum()) == total_customers
+        and abs(round(float(summary["revenue_sum"].sum()), 2) - total_revenue) <= 0.05
+    )
+
+    return RFMSegmentationReport(
+        snapshot_date=ref_ts.strftime("%Y-%m-%d"),
+        total_customers=total_customers,
+        total_net_revenue=total_revenue,
+        segment_summary=summary,
+        customer_rfm_table=rfm,
+        champion_customer_share_pct=round(champ_cust_share, 2),
+        champion_revenue_share_pct=round(champ_rev_share, 2),
+        at_risk_high_value_count=at_risk_cnt,
+        subsidy_sensitive_count=sub_cnt,
+        accounting_closed=closed,
+    )
+
+
+def compute_pareto_gini_concentration(
+    df: pd.DataFrame,
+    *,
+    entity_col: str,
+    value_col: str,
+) -> ParetoGiniReport:
+    """Compute Pareto 80/20 ratio, exact Gini coefficient (Lorenz curve), and HHI concentration."""
+    if entity_col not in df.columns or value_col not in df.columns:
+        raise ValueError(f"Columns '{entity_col}' and '{value_col}' are required.")
+
+    agg = (
+        df.groupby(entity_col, as_index=False)[value_col]
+        .sum()
+        .rename(columns={value_col: "entity_value"})
+    )
+    agg = agg[agg["entity_value"] > 0].copy()
+    if agg.empty:
+        raise ValueError("No positive entity values found for Pareto/Gini calculation.")
+
+    n = len(agg)
+    total_val = float(agg["entity_value"].sum())
+
+    # Descending order for Pareto Top 20% and 80% threshold
+    desc_vals = np.sort(agg["entity_value"].to_numpy(dtype=float))[::-1]
+    top_k = max(1, round(n * 0.20))
+    top_20_share = float(desc_vals[:top_k].sum() / total_val * 100.0)
+
+    cum_val_pct = np.cumsum(desc_vals) / total_val
+    idx_80 = int(np.searchsorted(cum_val_pct, 0.80))
+    entities_for_80_pct = float(min(n, idx_80 + 1) / n * 100.0)
+
+    # Exact Gini coefficient over ascending sorted positive values:
+    # G = (2 * sum_{i=1..n} i * x_i) / (n * sum(x)) - (n + 1) / n
+    asc_vals = desc_vals[::-1]
+    idx_arr = np.arange(1, n + 1, dtype=float)
+    gini = float((2.0 * np.sum(idx_arr * asc_vals)) / (n * total_val) - (n + 1.0) / n)
+    gini = max(0.0, min(1.0, gini))
+
+    # HHI (0 to 10,000 scale)
+    shares_pct = (asc_vals / total_val) * 100.0
+    hhi = float(np.sum(shares_pct**2))
+
+    if gini >= 0.55 or top_20_share >= 75.0:
+        risk_level = "HIGH_DEPENDENCY (头部高度集中风险)"
+    elif gini >= 0.35 or top_20_share >= 50.0:
+        risk_level = "MODERATE (典型帕累托二八结构)"
+    else:
+        risk_level = "LOW (分散均衡结构)"
+
+    return ParetoGiniReport(
+        entity_col=entity_col,
+        value_col=value_col,
+        total_entities=n,
+        total_value=round(total_val, 2),
+        top_20_pct_entity_value_share_pct=round(top_20_share, 2),
+        entities_for_80_pct_value_share_pct=round(entities_for_80_pct, 2),
+        gini_coefficient=round(gini, 4),
+        hhi_index=round(hhi, 2),
+        concentration_risk_level=risk_level,
+    )
+
+
+def generate_customer_lifecycle_benchmark(
+    seed: int = 42,
+) -> tuple[pd.DataFrame, DataProvenanceRecord]:
+    """Generate a 3,600-row 6-month multi-cohort zero-PII customer transaction benchmark (Class-S).
+
+    Includes 600 salted-SHA256 anonymized members across 6 monthly cohorts (2026-04 to 2026-09)
+    spanning 4 behavioral personas (Champions, Loyal, At-Risk High-Value, Subsidy-Sensitive).
+    """
+    rng = np.random.default_rng(seed)
+    n_members = 600
+    cohort_months = ["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09"]
+    personas = ["champion", "loyal", "at_risk_hv", "subsidy_hunter", "standard"]
+    persona_probs = [0.14, 0.26, 0.12, 0.18, 0.30]
+
+    rows: list[dict[str, object]] = []
+    order_seq = 1
+
+    for m_idx in range(n_members):
+        member_hash = anonymize_identifier(f"LIFECYCLE_SYNTH_USER_{m_idx:05d}")
+        c_idx = m_idx % len(cohort_months)
+        persona = str(rng.choice(personas, p=persona_probs))
+        city_tier = str(rng.choice(["Tier1", "NewTier1", "Tier2", "Tier3"]))
+
+        # Always generate acquisition month (Period 0) purchase(s)
+        for p_offset in range(len(cohort_months) - c_idx):
+            active_month = cohort_months[c_idx + p_offset]
+            if p_offset == 0:
+                is_active = True
+            elif persona == "champion":
+                is_active = bool(rng.random() < (0.88 * (0.94**p_offset)))
+            elif persona == "loyal":
+                is_active = bool(rng.random() < (0.68 * (0.88**p_offset)))
+            elif persona == "at_risk_hv":
+                # High spend early, then churns after period 1 -> classic At-Risk High Value
+                is_active = p_offset <= 1 and bool(rng.random() < 0.75)
+            elif persona == "subsidy_hunter":
+                is_active = bool(rng.random() < (0.35 * (0.70**p_offset)))
+            else:
+                is_active = bool(rng.random() < (0.42 * (0.78**p_offset)))
+
+            if not is_active:
+                continue
+
+            if persona == "champion":
+                n_orders = int(rng.integers(3, 6))
+                base_gross = float(rng.uniform(42.0, 95.0))
+                disc = float(rng.uniform(0.05, 0.15))
+            elif persona == "at_risk_hv":
+                n_orders = int(rng.integers(2, 5))
+                base_gross = float(rng.uniform(48.0, 88.0))
+                disc = float(rng.uniform(0.05, 0.18))
+            elif persona == "loyal":
+                n_orders = int(rng.integers(2, 4))
+                base_gross = float(rng.uniform(24.0, 48.0))
+                disc = float(rng.uniform(0.10, 0.25))
+            elif persona == "subsidy_hunter":
+                n_orders = 1
+                base_gross = float(rng.uniform(16.0, 22.0))
+                disc = float(rng.uniform(0.42, 0.55))
+            else:
+                n_orders = int(rng.integers(1, 3))
+                base_gross = float(rng.uniform(18.0, 32.0))
+                disc = float(rng.uniform(0.12, 0.30))
+
+            for _ in range(n_orders):
+                day = int(rng.integers(1, 29))
+                gross_amt = round(base_gross * float(rng.uniform(0.85, 1.15)), 2)
+                net_amt = round(gross_amt * (1.0 - disc), 2)
+                rows.append(
+                    {
+                        "order_id": f"LCY-2026-{order_seq:06d}",
+                        "member_id_sha256": member_hash,
+                        "city_tier": city_tier,
+                        "sku_category": str(
+                            rng.choice(
+                                ["Signature_Coffee", "Tea_Beverage", "Bakery_Food", "Merchandise"],
+                                p=[0.48, 0.27, 0.18, 0.07],
+                            )
+                        ),
+                        "order_date": f"{active_month}-{day:02d}",
+                        "gross_amount": gross_amt,
+                        "net_amount": net_amt,
+                    }
+                )
+                order_seq += 1
+
+    df_lcy = pd.DataFrame(rows)
+    provenance = build_provenance_record(
+        df_lcy,
+        dataset_id="SYNTH_CUSTOMER_LIFECYCLE_V3",
+        industry_domain="全行业高频会员生命周期与私域复购 (Customer Lifecycle, Cohort & RFM)",
+        source_category="Class-S: Programmatic Synthetic Simulation (seed=42, Salted SHA-256 IDs)",
+        source_description="覆盖600名脱敏会员、6个获客月度同期群(2026-04至2026-09)及5类典型用户画像的多期消费复购仿真流水（0真实隐私数据）",
+        time_span="2026-04-01 to 2026-09-28 (6-Month Multi-Cohort Window)",
+        acquisition_method="ba_agent.analytics.customer_lifecycle.generate_customer_lifecycle_benchmark(seed=42)",
+    )
+    return df_lcy, provenance
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/analytics/causal_inference.py (SHA256: 65991e420c3f04e2)
+# ============================================================================
+
+"""Causal Inference, Rigorous A/B Testing, Price Elasticity & Store Cannibalization DID (v0.4.0)."""
+
+
+
+@dataclass(frozen=True)
+class ContinuousABTestReport:
+    """Rigorous continuous-metric A/B test with assumption checks, Bootstrap CI & power."""
+
+    control_n: int
+    treatment_n: int
+    control_mean: float
+    treatment_mean: float
+    absolute_lift: float
+    relative_lift_pct: float
+    shapiro_normality_passed: bool
+    levene_equal_variance_passed: bool
+    selected_test_name: str
+    test_statistic: float
+    p_value: float
+    bootstrap_ci_95_low: float
+    bootstrap_ci_95_high: float
+    cohens_d: float
+    observed_power: float
+    is_statistically_significant: bool
+    is_adequately_powered: bool
+
+
+@dataclass(frozen=True)
+class ProportionABTestReport:
+    """Conversion-rate A/B test via Pearson Chi-Square, Z-interval & statistical power."""
+
+    control_n: int
+    treatment_n: int
+    control_rate_pct: float
+    treatment_rate_pct: float
+    absolute_lift_pct_pts: float
+    relative_lift_pct: float
+    chi2_statistic: float
+    p_value: float
+    ci_95_low_pct_pts: float
+    ci_95_high_pct_pts: float
+    observed_power: float
+    is_statistically_significant: bool
+    is_adequately_powered: bool
+
+
+@dataclass(frozen=True)
+class SampleSizeMDEReport:
+    """Pre-experiment minimum required sample size calculation for conversion A/B tests."""
+
+    baseline_rate_pct: float
+    target_rate_pct: float
+    relative_mde_pct: float
+    alpha: float
+    target_power: float
+    required_n_per_arm: int
+    required_total_n: int
+
+
+@dataclass(frozen=True)
+class PriceElasticityReport:
+    """Log-log price elasticity of demand and Lerner optimal gross margin guidance."""
+
+    observations: int
+    elasticity_coef: float
+    r_squared: float
+    demand_type: str
+    lerner_optimal_gross_margin_pct: float | None
+
+
+@dataclass(frozen=True)
+class StoreCannibalizationDIDReport:
+    """Difference-in-Differences (DID) causal evaluation of sister-store cannibalization."""
+
+    treated_store_count: int
+    control_store_count: int
+    treated_pre_mean: float
+    treated_post_mean: float
+    control_pre_mean: float
+    control_post_mean: float
+    naive_before_after_diff: float
+    did_causal_effect: float
+    cannibalization_rate_pct: float
+    ols_std_error: float
+    ols_p_value: float
+    ci_95_low: float
+    ci_95_high: float
+    is_statistically_significant: bool
+
+
+def run_ab_test_continuous(
+    control_values: pd.Series | np.ndarray | list[float],
+    treatment_values: pd.Series | np.ndarray | list[float],
+    *,
+    alpha: float = 0.05,
+    n_bootstrap: int = 1500,
+    seed: int = 42,
+) -> ContinuousABTestReport:
+    """Run automated assumption-checked continuous A/B test with Bootstrap 95% CI & power."""
+    ctrl = np.asarray(control_values, dtype=float)
+    trt = np.asarray(treatment_values, dtype=float)
+    ctrl = ctrl[~np.isnan(ctrl)]
+    trt = trt[~np.isnan(trt)]
+
+    if len(ctrl) < 5 or len(trt) < 5:
+        raise ValueError("Both control and treatment groups require at least 5 valid observations.")
+
+    rng = np.random.default_rng(seed)
+
+    # 1. Normality check (Shapiro-Wilk on up to 5000 points per arm)
+    ctrl_sample = ctrl if len(ctrl) <= 5000 else rng.choice(ctrl, size=5000, replace=False)
+    trt_sample = trt if len(trt) <= 5000 else rng.choice(trt, size=5000, replace=False)
+    _, p_norm_c = stats.shapiro(ctrl_sample)
+    _, p_norm_t = stats.shapiro(trt_sample)
+    normality_ok = bool(p_norm_c >= 0.05 and p_norm_t >= 0.05)
+
+    # 2. Variance homogeneity check (Levene)
+    _, p_levene = stats.levene(ctrl, trt)
+    equal_var_ok = bool(p_levene >= 0.05)
+
+    # 3. Auto-select parametric Welch's t-test vs non-parametric Mann-Whitney U
+    if normality_ok:
+        test_name = "Welch's Two-Sample t-test"
+        stat_val, p_val = stats.ttest_ind(trt, ctrl, equal_var=False)
+    else:
+        test_name = "Mann-Whitney U Test (Non-Parametric)"
+        stat_val, p_val = stats.mannwhitneyu(trt, ctrl, alternative="two-sided")
+
+    c_mean = float(np.mean(ctrl))
+    t_mean = float(np.mean(trt))
+    abs_lift = t_mean - c_mean
+    rel_lift_pct = (abs_lift / abs(c_mean) * 100.0) if abs(c_mean) > 1e-12 else 0.0
+
+    # 4. Deterministic Bootstrap 95% CI for difference in means
+    boot_diffs = np.empty(n_bootstrap, dtype=float)
+    n_c, n_t = len(ctrl), len(trt)
+    for i in range(n_bootstrap):
+        c_draw = ctrl[rng.integers(0, n_c, size=n_c)]
+        t_draw = trt[rng.integers(0, n_t, size=n_t)]
+        boot_diffs[i] = float(np.mean(t_draw) - np.mean(c_draw))
+    ci_low, ci_high = np.percentile(boot_diffs, [alpha / 2 * 100.0, (1.0 - alpha / 2) * 100.0])
+
+    # 5. Cohen's d & Observed Statistical Power (normal approximation)
+    var_c = float(np.var(ctrl, ddof=1))
+    var_t = float(np.var(trt, ddof=1))
+    pooled_std = math.sqrt(((n_c - 1) * var_c + (n_t - 1) * var_t) / max(1, n_c + n_t - 2))
+    cohens_d = abs_lift / pooled_std if pooled_std > 1e-12 else 0.0
+
+    se_diff = math.sqrt((var_c / n_c) + (var_t / n_t))
+    if se_diff > 1e-12:
+        z_crit = float(stats.norm.ppf(1.0 - alpha / 2.0))
+        ncp = abs(abs_lift) / se_diff
+        obs_power = float(stats.norm.sf(z_crit - ncp) + stats.norm.cdf(-z_crit - ncp))
+    else:
+        obs_power = 1.0 if abs(abs_lift) > 0 else 0.0
+
+    return ContinuousABTestReport(
+        control_n=n_c,
+        treatment_n=n_t,
+        control_mean=round(c_mean, 4),
+        treatment_mean=round(t_mean, 4),
+        absolute_lift=round(abs_lift, 4),
+        relative_lift_pct=round(rel_lift_pct, 2),
+        shapiro_normality_passed=normality_ok,
+        levene_equal_variance_passed=equal_var_ok,
+        selected_test_name=test_name,
+        test_statistic=round(float(stat_val), 4),
+        p_value=round(float(p_val), 6),
+        bootstrap_ci_95_low=round(float(ci_low), 4),
+        bootstrap_ci_95_high=round(float(ci_high), 4),
+        cohens_d=round(cohens_d, 4),
+        observed_power=round(min(1.0, max(0.0, obs_power)), 4),
+        is_statistically_significant=bool(float(p_val) < alpha),
+        is_adequately_powered=bool(obs_power >= 0.80),
+    )
+
+
+def run_ab_test_proportion(
+    *,
+    control_conversions: int,
+    control_total: int,
+    treatment_conversions: int,
+    treatment_total: int,
+    alpha: float = 0.05,
+) -> ProportionABTestReport:
+    """Run Pearson Chi-Square conversion proportion A/B test with 95% CI and power check."""
+    if control_total <= 0 or treatment_total <= 0:
+        raise ValueError("control_total and treatment_total must be positive.")
+    if not (0 <= control_conversions <= control_total) or not (
+        0 <= treatment_conversions <= treatment_total
+    ):
+        raise ValueError("Conversions cannot be negative or exceed total trials.")
+
+    p_c = control_conversions / control_total
+    p_t = treatment_conversions / treatment_total
+    abs_lift = p_t - p_c
+    rel_lift_pct = (abs_lift / p_c * 100.0) if p_c > 0 else 0.0
+
+    table = np.array(
+        [
+            [control_conversions, control_total - control_conversions],
+            [treatment_conversions, treatment_total - treatment_conversions],
+        ],
+        dtype=float,
+    )
+    chi2_stat, p_val, _, _ = stats.chi2_contingency(table, correction=False)
+
+    se_unpooled = math.sqrt(
+        (p_c * (1.0 - p_c) / control_total) + (p_t * (1.0 - p_t) / treatment_total)
+    )
+    z_crit = float(stats.norm.ppf(1.0 - alpha / 2.0))
+    ci_low = abs_lift - z_crit * se_unpooled
+    ci_high = abs_lift + z_crit * se_unpooled
+
+    if se_unpooled > 1e-12:
+        ncp = abs(abs_lift) / se_unpooled
+        obs_power = float(stats.norm.sf(z_crit - ncp) + stats.norm.cdf(-z_crit - ncp))
+    else:
+        obs_power = 0.0
+
+    return ProportionABTestReport(
+        control_n=control_total,
+        treatment_n=treatment_total,
+        control_rate_pct=round(p_c * 100.0, 3),
+        treatment_rate_pct=round(p_t * 100.0, 3),
+        absolute_lift_pct_pts=round(abs_lift * 100.0, 3),
+        relative_lift_pct=round(rel_lift_pct, 2),
+        chi2_statistic=round(float(chi2_stat), 4),
+        p_value=round(float(p_val), 6),
+        ci_95_low_pct_pts=round(ci_low * 100.0, 3),
+        ci_95_high_pct_pts=round(ci_high * 100.0, 3),
+        observed_power=round(min(1.0, max(0.0, obs_power)), 4),
+        is_statistically_significant=bool(float(p_val) < alpha),
+        is_adequately_powered=bool(obs_power >= 0.80),
+    )
+
+
+def compute_ab_sample_size_mde(
+    *,
+    baseline_rate: float,
+    relative_mde: float,
+    alpha: float = 0.05,
+    power: float = 0.80,
+) -> SampleSizeMDEReport:
+    """Calculate minimum required sample size per arm to detect a Relative MDE at target power."""
+    if not (0.0 < baseline_rate < 1.0):
+        raise ValueError("baseline_rate must lie strictly between 0 and 1.")
+    if relative_mde <= 0.0:
+        raise ValueError("relative_mde must be positive.")
+
+    p1 = baseline_rate
+    p2 = min(0.9999, p1 * (1.0 + relative_mde))
+    delta = abs(p2 - p1)
+    p_bar = 0.5 * (p1 + p2)
+
+    z_alpha = float(stats.norm.ppf(1.0 - alpha / 2.0))
+    z_beta = float(stats.norm.ppf(power))
+
+    num = (
+        z_alpha * math.sqrt(2.0 * p_bar * (1.0 - p_bar))
+        + z_beta * math.sqrt(p1 * (1.0 - p1) + p2 * (1.0 - p2))
+    ) ** 2
+    n_per_arm = math.ceil(num / (delta**2))
+
+    return SampleSizeMDEReport(
+        baseline_rate_pct=round(p1 * 100.0, 2),
+        target_rate_pct=round(p2 * 100.0, 2),
+        relative_mde_pct=round(relative_mde * 100.0, 2),
+        alpha=alpha,
+        target_power=power,
+        required_n_per_arm=n_per_arm,
+        required_total_n=n_per_arm * 2,
+    )
+
+
+def compute_price_elasticity(
+    prices: pd.Series | np.ndarray | list[float],
+    quantities: pd.Series | np.ndarray | list[float],
+) -> PriceElasticityReport:
+    """Estimate constant-elasticity demand coefficient via log-log OLS: ln(Q) = a + e * ln(P)."""
+    p_arr = np.asarray(prices, dtype=float)
+    q_arr = np.asarray(quantities, dtype=float)
+    mask = (~np.isnan(p_arr)) & (~np.isnan(q_arr)) & (p_arr > 0) & (q_arr > 0)
+    p_arr, q_arr = p_arr[mask], q_arr[mask]
+
+    if len(p_arr) < 3:
+        raise ValueError("At least 3 positive (price, quantity) observations are required.")
+
+    ln_p = np.log(p_arr)
+    ln_q = np.log(q_arr)
+    slope, intercept = np.polyfit(ln_p, ln_q, 1)
+    pred = intercept + slope * ln_p
+    ss_res = float(np.sum((ln_q - pred) ** 2))
+    ss_tot = float(np.sum((ln_q - np.mean(ln_q)) ** 2))
+    r2 = 1.0 - (ss_res / ss_tot) if ss_tot > 1e-12 else 1.0
+
+    abs_e = abs(float(slope))
+    if abs_e > 1.05:
+        d_type = "ELASTIC (富有弹性：降价促销可放大总营收)"
+        lerner_margin = round((1.0 / abs_e) * 100.0, 2)
+    elif abs_e < 0.95:
+        d_type = "INELASTIC (缺乏弹性：适度提价可增厚利润)"
+        lerner_margin = None
+    else:
+        d_type = "UNIT_ELASTIC (单一弹性)"
+        lerner_margin = 100.0
+
+    return PriceElasticityReport(
+        observations=len(p_arr),
+        elasticity_coef=round(float(slope), 4),
+        r_squared=round(float(r2), 4),
+        demand_type=d_type,
+        lerner_optimal_gross_margin_pct=lerner_margin,
+    )
+
+
+def evaluate_store_cannibalization_did(
+    df_panel: pd.DataFrame,
+    *,
+    treated_col: str = "is_exposed_nearby",
+    period_col: str = "is_post",
+    outcome_col: str = "daily_cups",
+    store_col: str = "store_id",
+    alpha: float = 0.05,
+) -> StoreCannibalizationDIDReport:
+    """Evaluate causal store cannibalization via 2x2 Difference-in-Differences OLS regression."""
+    required = {treated_col, period_col, outcome_col, store_col}
+    missing = required - set(df_panel.columns)
+    if missing:
+        raise ValueError(f"Missing required DID panel columns: {sorted(missing)}")
+
+    work = df_panel[[store_col, treated_col, period_col, outcome_col]].dropna().copy()
+    work["treated"] = work[treated_col].astype(int)
+    work["post"] = work[period_col].astype(int)
+    work["did_interaction"] = work["treated"] * work["post"]
+
+    t_pre = float(work[(work["treated"] == 1) & (work["post"] == 0)][outcome_col].mean())
+    t_post = float(work[(work["treated"] == 1) & (work["post"] == 1)][outcome_col].mean())
+    c_pre = float(work[(work["treated"] == 0) & (work["post"] == 0)][outcome_col].mean())
+    c_post = float(work[(work["treated"] == 0) & (work["post"] == 1)][outcome_col].mean())
+
+    naive_diff = t_post - t_pre
+    did_effect = (t_post - t_pre) - (c_post - c_pre)
+    cannib_rate_pct = (did_effect / t_pre * 100.0) if t_pre > 0 else 0.0
+
+    # OLS with HC1 heteroskedasticity-robust standard errors
+    x_mat = sm.add_constant(work[["treated", "post", "did_interaction"]])
+    model = sm.OLS(work[outcome_col].astype(float), x_mat).fit(cov_type="HC1")
+
+    se = float(model.bse["did_interaction"])
+    p_val = float(model.pvalues["did_interaction"])
+    ci = model.conf_int(alpha=alpha).loc["did_interaction"]
+
+    treated_stores = int(work[work["treated"] == 1][store_col].nunique())
+    control_stores = int(work[work["treated"] == 0][store_col].nunique())
+
+    return StoreCannibalizationDIDReport(
+        treated_store_count=treated_stores,
+        control_store_count=control_stores,
+        treated_pre_mean=round(t_pre, 2),
+        treated_post_mean=round(t_post, 2),
+        control_pre_mean=round(c_pre, 2),
+        control_post_mean=round(c_post, 2),
+        naive_before_after_diff=round(naive_diff, 2),
+        did_causal_effect=round(did_effect, 2),
+        cannibalization_rate_pct=round(cannib_rate_pct, 2),
+        ols_std_error=round(se, 4),
+        ols_p_value=round(p_val, 6),
+        ci_95_low=round(float(ci.iloc[0]), 2),
+        ci_95_high=round(float(ci.iloc[1]), 2),
+        is_statistically_significant=bool(p_val < alpha),
+    )
+
+
+def generate_causal_ab_and_did_benchmarks(
+    seed: int = 42,
+) -> tuple[dict[str, pd.DataFrame], list[DataProvenanceRecord]]:
+    """Generate two Class-S zero-PII synthetic causal benchmarks (A/B coupon + Store DID panel)."""
+    rng = np.random.default_rng(seed)
+
+    # 1. A/B Targeted Afternoon-Tea Coupon Experiment (1,600 anonymized users, right-skewed spend)
+    n_arm = 800
+    ctrl_spend = np.round(rng.lognormal(mean=2.90, sigma=0.45, size=n_arm), 2)
+    # Treatment lifts net basket spend by ~11% (via cross-sell bakery bundle)
+    trt_spend = np.round(rng.lognormal(mean=3.01, sigma=0.45, size=n_arm), 2)
+    ctrl_conv = (rng.random(n_arm) < 0.22).astype(int)
+    trt_conv = (rng.random(n_arm) < 0.285).astype(int)
+
+    df_ab = pd.DataFrame(
+        {
+            "user_id_sha256": [anonymize_identifier(f"AB_USER_{i:05d}") for i in range(n_arm * 2)],
+            "variant": ["control"] * n_arm + ["treatment"] * n_arm,
+            "converted": np.concatenate([ctrl_conv, trt_conv]),
+            "net_order_value": np.concatenate([ctrl_spend, trt_spend]),
+        }
+    )
+
+    # 2. Store Cannibalization DID Panel (120 incumbent stores x 2 periods = 240 rows)
+    # 40 exposed stores (new sister store opened within 500m) vs 80 unexposed control stores.
+    # Seasonal summer uplift = +30 cups/day (+6%); True causal cannibalization = -70 cups/day (-14%).
+    n_treated = 40
+    n_control = 80
+    panel_rows: list[dict[str, object]] = []
+    for idx in range(1, n_treated + n_control + 1):
+        is_exp = 1 if idx <= n_treated else 0
+        base_cups = float(rng.normal(loc=500.0, scale=45.0))
+        pre_cups = round(max(150.0, base_cups + float(rng.normal(0.0, 12.0))), 2)
+        seasonal_shift = 30.0
+        causal_cannib = -70.0 if is_exp == 1 else 0.0
+        post_cups = round(
+            max(100.0, base_cups + seasonal_shift + causal_cannib + float(rng.normal(0.0, 14.0))),
+            2,
+        )
+        sid = f"INC-STR-{idx:03d}"
+        panel_rows.append(
+            {
+                "store_id": sid,
+                "is_exposed_nearby": is_exp,
+                "is_post": 0,
+                "daily_cups": pre_cups,
+                "daily_net_revenue": round(pre_cups * 12.2, 2),
+            }
+        )
+        panel_rows.append(
+            {
+                "store_id": sid,
+                "is_exposed_nearby": is_exp,
+                "is_post": 1,
+                "daily_cups": post_cups,
+                "daily_net_revenue": round(post_cups * 12.0, 2),
+            }
+        )
+    df_did = pd.DataFrame(panel_rows)
+
+    prov_ab = build_provenance_record(
+        df_ab,
+        dataset_id="SYNTH_AB_COUPON_EXP_V4",
+        industry_domain="全渠道营销因果实验 (Marketing A/B Test — Skewed Spend & Conversion)",
+        source_category="Class-S: Programmatic Synthetic Simulation (seed=42, Salted SHA-256 IDs)",
+        source_description="1,600名脱敏用户的下午茶定向搭售券A/B实验数据（对照组/实验组各800人，含右偏客单价与转化标记，0隐私数据）",
+        time_span="2026-10-01 to 2026-10-14 (14-Day Randomized Experiment)",
+        acquisition_method="ba_agent.analytics.causal_inference.generate_causal_ab_and_did_benchmarks(seed=42)",
+    )
+    prov_did = build_provenance_record(
+        df_did,
+        dataset_id="SYNTH_STORE_DID_PANEL_V4",
+        industry_domain="连锁零售加密开店分流双重差分评估 (Store Cannibalization DID Panel)",
+        source_category="Class-S: Programmatic Synthetic Simulation (seed=42)",
+        source_description="120家存量老店(40家500m内新开加密姐妹店暴露组 vs 80家未受影响对照组)前后两期240行面板数据，内置+6%季节旺季混杂与-14%真实分流效应",
+        time_span="2026-Q2 (Pre) vs 2026-Q3 (Post) Balanced Store Panel",
+        acquisition_method="ba_agent.analytics.causal_inference.generate_causal_ab_and_did_benchmarks(seed=42)",
+    )
+    return (
+        {"SYNTH_AB_COUPON_EXP_V4": df_ab, "SYNTH_STORE_DID_PANEL_V4": df_did},
+        [prov_ab, prov_did],
+    )
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/analytics/forecasting_ml.py (SHA256: 7b61c7e4b80741bf)
+# ============================================================================
+
+"""Time-Series Forecasting (SARIMAX / Holt-Winters), LightGBM Modeling & TreeSHAP Attribution (v0.5.0)."""
+
+
+
+@dataclass(frozen=True)
+class TimeSeriesForecastReport:
+    """Seasonal time-series backtest accuracy and multi-horizon prediction intervals."""
+
+    model_name: str
+    history_periods: int
+    horizon: int
+    seasonal_period: int
+    backtest_mape_pct: float
+    backtest_rmse: float
+    forecast_total: float
+    forecast_mean: float
+    forecast_table: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class LightGBMDemandSHAPReport:
+    """Multi-factor LightGBM demand regression metrics and ranked TreeSHAP driver attribution."""
+
+    train_rows: int
+    test_rows: int
+    test_mae: float
+    test_mape_pct: float
+    test_r2: float
+    top_positive_driver: str
+    top_negative_driver: str
+    shap_driver_table: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class ChurnPredictionSHAPReport:
+    """LightGBM customer churn probability classifier metrics and TreeSHAP risk drivers."""
+
+    train_rows: int
+    test_rows: int
+    base_churn_rate_pct: float
+    test_roc_auc: float
+    precision_at_top_20_pct: float
+    high_risk_customer_count: int
+    top_churn_risk_driver: str
+    shap_driver_table: pd.DataFrame
+
+
+def forecast_seasonal_time_series(
+    df: pd.DataFrame,
+    *,
+    date_col: str = "order_date",
+    target_col: str = "daily_cups",
+    horizon: int = 14,
+    seasonal_period: int = 7,
+    method: str = "sarimax",
+) -> TimeSeriesForecastReport:
+    """Backtest and forecast a seasonal business time series with 80% & 95% confidence bands."""
+    if date_col not in df.columns or target_col not in df.columns:
+        raise ValueError(f"Required columns '{date_col}' and '{target_col}' missing.")
+
+    work = df[[date_col, target_col]].dropna().copy()
+    work[date_col] = pd.to_datetime(work[date_col])
+    work = work.sort_values(date_col).reset_index(drop=True)
+    y = work[target_col].astype(float).to_numpy()
+    if len(y) < max(24, seasonal_period * 3):
+        raise ValueError("Time series requires at least 3 full seasonal cycles for reliable fitting.")
+
+    bt_len = min(horizon, max(7, len(y) // 6))
+    y_train, y_val = y[:-bt_len], y[-bt_len:]
+    method_norm = method.strip().lower()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if method_norm == "holt_winters":
+            model_label = f"Holt-Winters Additive (s={seasonal_period})"
+            bt_fit = ExponentialSmoothing(
+                y_train,
+                trend="add",
+                seasonal="add",
+                seasonal_periods=seasonal_period,
+            ).fit(optimized=True)
+            bt_pred = np.asarray(bt_fit.forecast(bt_len), dtype=float)
+
+            full_fit = ExponentialSmoothing(
+                y,
+                trend="add",
+                seasonal="add",
+                seasonal_periods=seasonal_period,
+            ).fit(optimized=True)
+            pt_fc = np.asarray(full_fit.forecast(horizon), dtype=float)
+            resid_std = float(np.std(full_fit.resid, ddof=1))
+            steps = np.sqrt(np.arange(1, horizon + 1, dtype=float))
+            z80 = float(stats.norm.ppf(0.90))
+            z95 = float(stats.norm.ppf(0.975))
+            ci80_low = pt_fc - z80 * resid_std * steps
+            ci80_high = pt_fc + z80 * resid_std * steps
+            ci95_low = pt_fc - z95 * resid_std * steps
+            ci95_high = pt_fc + z95 * resid_std * steps
+        else:
+            model_label = f"SARIMAX(1,1,1)x(1,0,1,{seasonal_period})"
+            bt_fit = SARIMAX(
+                y_train,
+                order=(1, 1, 1),
+                seasonal_order=(1, 0, 1, seasonal_period),
+                enforce_stationarity=False,
+                enforce_invertibility=False,
+            ).fit(disp=False)
+            bt_pred = np.asarray(bt_fit.forecast(steps=bt_len), dtype=float)
+
+            full_fit = SARIMAX(
+                y,
+                order=(1, 1, 1),
+                seasonal_order=(1, 0, 1, seasonal_period),
+                enforce_stationarity=False,
+                enforce_invertibility=False,
+            ).fit(disp=False)
+            fc_obj = full_fit.get_forecast(steps=horizon)
+            pt_fc = np.asarray(fc_obj.predicted_mean, dtype=float)
+            ci80 = np.asarray(fc_obj.conf_int(alpha=0.20), dtype=float)
+            ci95 = np.asarray(fc_obj.conf_int(alpha=0.05), dtype=float)
+            ci80_low, ci80_high = ci80[:, 0], ci80[:, 1]
+            ci95_low, ci95_high = ci95[:, 0], ci95[:, 1]
+
+    safe_denom = np.where(np.abs(y_val) > 1e-6, np.abs(y_val), 1.0)
+    bt_mape = float(np.mean(np.abs((y_val - bt_pred) / safe_denom)) * 100.0)
+    bt_rmse = float(np.sqrt(np.mean((y_val - bt_pred) ** 2)))
+
+    last_date = pd.Timestamp(work[date_col].iloc[-1])
+    future_dates = pd.date_range(start=last_date + pd.Timedelta(days=1), periods=horizon, freq="D")
+
+    fc_table = pd.DataFrame(
+        {
+            "forecast_date": [d.strftime("%Y-%m-%d") for d in future_dates],
+            "point_forecast": np.round(pt_fc, 2),
+            "ci_80_low": np.round(ci80_low, 2),
+            "ci_80_high": np.round(ci80_high, 2),
+            "ci_95_low": np.round(ci95_low, 2),
+            "ci_95_high": np.round(ci95_high, 2),
+        }
+    )
+
+    return TimeSeriesForecastReport(
+        model_name=model_label,
+        history_periods=len(y),
+        horizon=horizon,
+        seasonal_period=seasonal_period,
+        backtest_mape_pct=round(bt_mape, 2),
+        backtest_rmse=round(bt_rmse, 2),
+        forecast_total=round(float(np.sum(pt_fc)), 2),
+        forecast_mean=round(float(np.mean(pt_fc)), 2),
+        forecast_table=fc_table,
+    )
+
+
+def _summarize_shap_drivers(
+    feature_names: list[str],
+    x_eval: pd.DataFrame,
+    shap_matrix: np.ndarray,
+) -> pd.DataFrame:
+    """Summarize TreeSHAP feature importance and directional lift correlation."""
+    rows: list[dict[str, object]] = []
+    for idx, feat in enumerate(feature_names):
+        sv = shap_matrix[:, idx].astype(float)
+        fv = x_eval[feat].astype(float).to_numpy()
+        mean_abs = float(np.mean(np.abs(sv)))
+        if np.std(fv) > 1e-9 and np.std(sv) > 1e-9:
+            corr = float(np.corrcoef(fv, sv)[0, 1])
+        else:
+            corr = 0.0
+        direction = "POSITIVE_DRIVER" if corr >= 0 else "NEGATIVE_DRIVER"
+        rows.append(
+            {
+                "feature": feat,
+                "mean_abs_shap": round(mean_abs, 4),
+                "signed_direction_corr": round(corr, 4),
+                "direction": direction,
+            }
+        )
+    out = pd.DataFrame(rows).sort_values("mean_abs_shap", ascending=False).reset_index(drop=True)
+    total_abs = float(out["mean_abs_shap"].sum())
+    out["importance_share_pct"] = (
+        (out["mean_abs_shap"] / total_abs * 100.0).round(2) if total_abs > 0 else 0.0
+    )
+    return out
+
+
+def train_lightgbm_demand_with_shap(
+    df: pd.DataFrame,
+    *,
+    feature_cols: list[str],
+    target_col: str = "daily_cups",
+    test_ratio: float = 0.20,
+    seed: int = 42,
+) -> LightGBMDemandSHAPReport:
+    """Train chronological LightGBM demand model and compute TreeSHAP driver contributions."""
+    missing = (set(feature_cols) | {target_col}) - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing columns for LightGBM demand model: {sorted(missing)}")
+
+    work = df[[*feature_cols, target_col]].dropna().reset_index(drop=True)
+    split_idx = max(10, int(len(work) * (1.0 - test_ratio)))
+    x_train = work[feature_cols].iloc[:split_idx]
+    y_train = work[target_col].iloc[:split_idx].astype(float)
+    x_test = work[feature_cols].iloc[split_idx:]
+    y_test = work[target_col].iloc[split_idx:].astype(float)
+
+    model = lgb.LGBMRegressor(
+        n_estimators=80,
+        learning_rate=0.08,
+        num_leaves=15,
+        min_child_samples=8,
+        random_state=seed,
+        verbose=-1,
+    )
+    model.fit(x_train, y_train)
+    preds = np.asarray(model.predict(x_test), dtype=float)
+
+    mae = float(mean_absolute_error(y_test, preds))
+    safe_y = np.where(np.abs(y_test.to_numpy()) > 1e-6, np.abs(y_test.to_numpy()), 1.0)
+    mape = float(np.mean(np.abs((y_test.to_numpy() - preds) / safe_y)) * 100.0)
+    r2 = float(r2_score(y_test, preds))
+
+    explainer = shap.TreeExplainer(model)
+    shap_vals = np.asarray(explainer.shap_values(x_test), dtype=float)
+    driver_table = _summarize_shap_drivers(feature_cols, x_test, shap_vals)
+
+    pos_rows = driver_table[driver_table["direction"] == "POSITIVE_DRIVER"]
+    neg_rows = driver_table[driver_table["direction"] == "NEGATIVE_DRIVER"]
+    top_pos = str(pos_rows.iloc[0]["feature"]) if not pos_rows.empty else str(driver_table.iloc[0]["feature"])
+    top_neg = str(neg_rows.iloc[0]["feature"]) if not neg_rows.empty else "NONE"
+
+    return LightGBMDemandSHAPReport(
+        train_rows=len(x_train),
+        test_rows=len(x_test),
+        test_mae=round(mae, 2),
+        test_mape_pct=round(mape, 2),
+        test_r2=round(r2, 4),
+        top_positive_driver=top_pos,
+        top_negative_driver=top_neg,
+        shap_driver_table=driver_table,
+    )
+
+
+def train_churn_prediction_with_shap(
+    df: pd.DataFrame,
+    *,
+    feature_cols: list[str],
+    target_col: str = "churned_30d",
+    high_risk_threshold: float = 0.65,
+    seed: int = 42,
+) -> ChurnPredictionSHAPReport:
+    """Train LightGBM binary churn classifier and rank risk drivers via TreeSHAP."""
+    missing = (set(feature_cols) | {target_col}) - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing columns for churn model: {sorted(missing)}")
+
+    work = df[[*feature_cols, target_col]].dropna().reset_index(drop=True)
+    x_all = work[feature_cols]
+    y_all = work[target_col].astype(int)
+
+    x_train, x_test, y_train, y_test = train_test_split(
+        x_all,
+        y_all,
+        test_size=0.25,
+        random_state=seed,
+        stratify=y_all,
+    )
+
+    clf = lgb.LGBMClassifier(
+        n_estimators=80,
+        learning_rate=0.08,
+        num_leaves=15,
+        min_child_samples=10,
+        random_state=seed,
+        verbose=-1,
+    )
+    clf.fit(x_train, y_train)
+    probs = np.asarray(clf.predict_proba(x_test)[:, 1], dtype=float)
+    auc = float(roc_auc_score(y_test, probs))
+
+    # Precision among Top 20% highest-risk scored customers
+    top_k = max(1, round(len(probs) * 0.20))
+    top_idx = np.argsort(probs)[::-1][:top_k]
+    precision_top20 = float(np.mean(y_test.to_numpy()[top_idx]) * 100.0)
+    high_risk_cnt = int(np.sum(probs >= high_risk_threshold))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        explainer = shap.TreeExplainer(clf)
+        raw_shap = explainer.shap_values(x_test)
+    if isinstance(raw_shap, list):
+        shap_pos = np.asarray(raw_shap[1], dtype=float)
+    elif np.ndim(raw_shap) == 3:
+        shap_pos = np.asarray(raw_shap[:, :, 1], dtype=float)
+    else:
+        shap_pos = np.asarray(raw_shap, dtype=float)
+
+    driver_table = _summarize_shap_drivers(feature_cols, x_test, shap_pos)
+    pos_drivers = driver_table[driver_table["direction"] == "POSITIVE_DRIVER"]
+    top_risk = (
+        str(pos_drivers.iloc[0]["feature"])
+        if not pos_drivers.empty
+        else str(driver_table.iloc[0]["feature"])
+    )
+
+    return ChurnPredictionSHAPReport(
+        train_rows=len(x_train),
+        test_rows=len(x_test),
+        base_churn_rate_pct=round(float(y_all.mean() * 100.0), 2),
+        test_roc_auc=round(auc, 4),
+        precision_at_top_20_pct=round(precision_top20, 2),
+        high_risk_customer_count=high_risk_cnt,
+        top_churn_risk_driver=top_risk,
+        shap_driver_table=driver_table,
+    )
+
+
+def generate_forecasting_and_churn_benchmarks(
+    seed: int = 42,
+) -> tuple[dict[str, pd.DataFrame], list[DataProvenanceRecord]]:
+    """Generate Class-S zero-PII daily demand time-series (180d) & churn dataset (800 users)."""
+    rng = np.random.default_rng(seed)
+
+    # 1. Daily Store Demand Time Series (180 days: 2026-04-01 to 2026-09-27)
+    dates = pd.date_range("2026-04-01", periods=180, freq="D")
+    t = np.arange(180, dtype=float)
+    dow = dates.day_of_week.to_numpy()
+    is_weekend = (dow >= 5).astype(int)
+    is_holiday = np.isin(dates.strftime("%m-%d"), ["05-01", "05-02", "05-03", "06-19", "09-25"]).astype(int)
+    temp_c = np.round(22.0 + 7.5 * np.sin((t / 180.0) * math.pi) + rng.normal(0, 2.2, size=180), 1)
+    promo_disc = np.round(rng.choice([0.0, 0.10, 0.20, 0.35], p=[0.35, 0.25, 0.25, 0.15], size=180), 2)
+    rain_mm = np.round(np.where(rng.random(180) < 0.28, rng.uniform(6.0, 38.0, size=180), 0.0), 1)
+
+    # Structural demand equation: mild trend + weekly seasonality + promo lift + temperature lift - rain drag
+    daily_cups = (
+        440.0
+        + 0.12 * t
+        + 68.0 * is_weekend
+        + 120.0 * is_holiday
+        + 290.0 * promo_disc
+        + 4.2 * (temp_c - 22.0)
+        - 2.6 * rain_mm
+        + rng.normal(0, 11.0, size=180)
+    )
+    daily_cups = np.round(np.clip(daily_cups, 150.0, None), 1)
+    lag_7d = pd.Series(daily_cups).shift(7).bfill().round(1).to_numpy()
+
+    df_demand = pd.DataFrame(
+        {
+            "order_date": [d.strftime("%Y-%m-%d") for d in dates],
+            "day_of_week": dow,
+            "is_weekend": is_weekend,
+            "is_holiday": is_holiday,
+            "temperature_c": temp_c,
+            "rain_mm": rain_mm,
+            "promo_discount_pct": promo_disc,
+            "lag_7d_cups": lag_7d,
+            "daily_cups": daily_cups,
+        }
+    )
+
+    # 2. Customer Churn Behavioral Features (800 salted-SHA256 anonymized members)
+    n_users = 800
+    recency_days = rng.integers(1, 95, size=n_users)
+    orders_90d = rng.integers(1, 28, size=n_users)
+    avg_disc = np.round(rng.uniform(0.05, 0.55, size=n_users), 3)
+    complaints = rng.choice([0, 1, 2, 3], p=[0.74, 0.16, 0.07, 0.03], size=n_users)
+    tenure_m = rng.integers(1, 36, size=n_users)
+
+    logit = (
+        -1.9
+        + 0.065 * recency_days
+        - 0.18 * orders_90d
+        + 1.6 * avg_disc
+        + 1.25 * complaints
+        - 0.03 * tenure_m
+        + rng.normal(0, 0.65, size=n_users)
+    )
+    prob = 1.0 / (1.0 + np.exp(-logit))
+    churned = (rng.random(n_users) < prob).astype(int)
+
+    df_churn = pd.DataFrame(
+        {
+            "member_id_sha256": [anonymize_identifier(f"CHURN_USER_{i:05d}") for i in range(n_users)],
+            "recency_days": recency_days,
+            "orders_90d": orders_90d,
+            "avg_discount_rate": avg_disc,
+            "complaint_tickets": complaints,
+            "tenure_months": tenure_m,
+            "churned_30d": churned,
+        }
+    )
+
+    prov_demand = build_provenance_record(
+        df_demand,
+        dataset_id="SYNTH_DAILY_DEMAND_V5",
+        industry_domain="零售门店日度销量多因子预测 (Daily Store Demand Time-Series & Weather/Promo)",
+        source_category="Class-S: Programmatic Synthetic Simulation (seed=42)",
+        source_description="180天门店日度杯量与星期效应、节假日、气温、降雨量及促销折扣多因子仿真序列（0个人数据）",
+        time_span="2026-04-01 to 2026-09-27 (180-Day Daily Series)",
+        acquisition_method="ba_agent.analytics.forecasting_ml.generate_forecasting_and_churn_benchmarks(seed=42)",
+    )
+    prov_churn = build_provenance_record(
+        df_churn,
+        dataset_id="SYNTH_CHURN_FEATURES_V5",
+        industry_domain="全行业会员30天流失预警与SHAP归因 (Customer Churn Prediction & SHAP)",
+        source_category="Class-S: Programmatic Synthetic Simulation (seed=42, Salted SHA-256 IDs)",
+        source_description="800名加盐SHA-256脱敏会员的近90天频次、距今未购天数、补贴依赖度、客诉次数与30天流失标签（0隐私数据）",
+        time_span="2026-Q3 90-Day Behavioral Snapshot",
+        acquisition_method="ba_agent.analytics.forecasting_ml.generate_forecasting_and_churn_benchmarks(seed=42)",
+    )
+    return (
+        {"SYNTH_DAILY_DEMAND_V5": df_demand, "SYNTH_CHURN_FEATURES_V5": df_churn},
+        [prov_demand, prov_churn],
+    )
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/analytics/finance_risk_rootcause.py (SHA256: 4746bf35e5487276)
+# ============================================================================
+
+"""Three-Statement DuPont ROE, 10,000-Trial Monte Carlo Risk & Adtributor Root-Cause Engine (v0.6.0)."""
+
+
+
+@dataclass(frozen=True)
+class ThreeStatementDuPontReport:
+    """Three-statement accounting reconciliation and 5-factor DuPont ROE decomposition."""
+
+    balance_sheet_reconciled: bool
+    income_statement_reconciled: bool
+    cash_flow_reconciled: bool
+    all_identities_reconciled: bool
+    gross_margin_pct: float
+    ebit_margin_pct: float
+    net_profit_margin_pct: float
+    tax_burden_ratio: float
+    interest_burden_ratio: float
+    asset_turnover: float
+    equity_multiplier: float
+    roa_pct: float
+    roe_pct: float
+    dupont_reconstructed_roe_pct: float
+    dupont_closure_error_pct: float
+    debt_to_asset_ratio_pct: float
+    cfo_to_net_income_ratio: float
+
+
+@dataclass(frozen=True)
+class MonteCarloRiskReport:
+    """10,000-trial Monte Carlo NPV/IRR risk distribution and Spearman tornado sensitivity."""
+
+    n_simulations: int
+    prob_npv_positive_pct: float
+    mean_npv: float
+    std_npv: float
+    p5_npv_var: float
+    p50_npv: float
+    p95_npv: float
+    mean_irr_pct: float
+    p5_irr_pct: float
+    p95_irr_pct: float
+    top_risk_driver: str
+    tornado_sensitivity_table: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class AdtributorRootCauseReport:
+    """Adtributor multi-dimensional anomaly root-cause drill-down report."""
+
+    total_baseline: float
+    total_actual: float
+    total_delta: float
+    total_delta_pct: float
+    anomaly_direction: str
+    top_single_dimension: str
+    top_single_slice: str
+    top_single_explanatory_power_pct: float
+    top_interaction_culprit: str
+    top_interaction_explanatory_power_pct: float
+    dimension_surprise_ranking: pd.DataFrame
+    top_root_cause_slices: pd.DataFrame
+
+
+def analyze_three_statements_and_dupont(
+    *,
+    revenue: float,
+    cogs: float,
+    operating_expenses: float,
+    interest_expense: float,
+    tax_expense: float,
+    net_income: float,
+    total_assets: float,
+    total_liabilities: float,
+    shareholders_equity: float,
+    beginning_cash: float,
+    cfo: float,
+    cfi: float,
+    cff: float,
+    ending_cash: float,
+    tolerance: float = 0.05,
+) -> ThreeStatementDuPontReport:
+    """Reconcile Income, Balance Sheet & Cash Flow statements and decompose 5-factor DuPont ROE."""
+    if revenue <= 0 or total_assets <= 0 or shareholders_equity <= 0:
+        raise ValueError("revenue, total_assets, and shareholders_equity must be positive.")
+
+    ebit = revenue - cogs - operating_expenses
+    ebt = ebit - interest_expense
+    calc_net_income = ebt - tax_expense
+
+    bs_ok = abs(total_assets - (total_liabilities + shareholders_equity)) <= tolerance
+    is_ok = abs(calc_net_income - net_income) <= tolerance
+    cf_ok = abs((beginning_cash + cfo + cfi + cff) - ending_cash) <= tolerance
+
+    gross_margin_pct = ((revenue - cogs) / revenue) * 100.0
+    ebit_margin_pct = (ebit / revenue) * 100.0
+    net_margin_pct = (net_income / revenue) * 100.0
+
+    tax_burden = (net_income / ebt) if abs(ebt) > 1e-9 else 0.0
+    interest_burden = (ebt / ebit) if abs(ebit) > 1e-9 else 0.0
+    asset_turnover = revenue / total_assets
+    equity_multiplier = total_assets / shareholders_equity
+
+    roa_pct = (net_income / total_assets) * 100.0
+    roe_pct = (net_income / shareholders_equity) * 100.0
+
+    # 5-Factor DuPont identity: TaxBurden * InterestBurden * EBITMargin * AssetTurnover * EquityMultiplier
+    dupont_roe_pct = (
+        tax_burden * interest_burden * (ebit_margin_pct / 100.0) * asset_turnover * equity_multiplier
+    ) * 100.0
+    closure_err = abs(dupont_roe_pct - roe_pct)
+
+    debt_ratio_pct = (total_liabilities / total_assets) * 100.0
+    cfo_quality = (cfo / net_income) if abs(net_income) > 1e-9 else 0.0
+
+    return ThreeStatementDuPontReport(
+        balance_sheet_reconciled=bs_ok,
+        income_statement_reconciled=is_ok,
+        cash_flow_reconciled=cf_ok,
+        all_identities_reconciled=bool(bs_ok and is_ok and cf_ok),
+        gross_margin_pct=round(gross_margin_pct, 2),
+        ebit_margin_pct=round(ebit_margin_pct, 2),
+        net_profit_margin_pct=round(net_margin_pct, 2),
+        tax_burden_ratio=round(tax_burden, 4),
+        interest_burden_ratio=round(interest_burden, 4),
+        asset_turnover=round(asset_turnover, 4),
+        equity_multiplier=round(equity_multiplier, 4),
+        roa_pct=round(roa_pct, 2),
+        roe_pct=round(roe_pct, 2),
+        dupont_reconstructed_roe_pct=round(dupont_roe_pct, 2),
+        dupont_closure_error_pct=round(closure_err, 6),
+        debt_to_asset_ratio_pct=round(debt_ratio_pct, 2),
+        cfo_to_net_income_ratio=round(cfo_quality, 3),
+    )
+
+
+def _vectorized_bisection_irr(cashflows: np.ndarray, n_iters: int = 32) -> np.ndarray:
+    """Fast vectorized bisection IRR solver for N x (T+1) project cash flow matrices."""
+    n_sim, n_cols = cashflows.shape
+    t_idx = np.arange(n_cols, dtype=float)[None, :]  # (1, T+1)
+    low = np.full(n_sim, -0.50, dtype=float)
+    high = np.full(n_sim, 2.50, dtype=float)
+
+    for _ in range(n_iters):
+        mid = 0.5 * (low + high)
+        disc = (1.0 + mid[:, None]) ** t_idx
+        npv_mid = np.sum(cashflows / disc, axis=1)
+        pos_mask = npv_mid > 0.0
+        low = np.where(pos_mask, mid, low)
+        high = np.where(pos_mask, high, mid)
+    return 0.5 * (low + high)
+
+
+def run_monte_carlo_npv_irr(
+    *,
+    capex_mean: float,
+    capex_std: float,
+    year1_rev_mean: float,
+    year1_rev_std: float,
+    growth_mean: float,
+    growth_std: float,
+    fcf_margin_mean: float,
+    fcf_margin_std: float,
+    wacc_mean: float = 0.10,
+    wacc_std: float = 0.012,
+    horizon_years: int = 5,
+    terminal_fcf_multiple: float = 4.0,
+    n_simulations: int = 10_000,
+    seed: int = 42,
+) -> MonteCarloRiskReport:
+    """Run vectorized 10,000-trial Monte Carlo NPV/IRR simulation with Spearman tornado ranking."""
+    if n_simulations < 500 or horizon_years < 2:
+        raise ValueError("n_simulations must be >= 500 and horizon_years >= 2.")
+
+    rng = np.random.default_rng(seed)
+    capex = np.clip(rng.normal(capex_mean, capex_std, size=n_simulations), capex_mean * 0.4, None)
+    y1_rev = np.clip(
+        rng.normal(year1_rev_mean, year1_rev_std, size=n_simulations), year1_rev_mean * 0.2, None
+    )
+    growth = np.clip(rng.normal(growth_mean, growth_std, size=n_simulations), -0.35, 0.80)
+    margin = np.clip(rng.normal(fcf_margin_mean, fcf_margin_std, size=n_simulations), -0.25, 0.70)
+    wacc = np.clip(rng.normal(wacc_mean, wacc_std, size=n_simulations), 0.03, 0.30)
+
+    # Cash flow matrix: col 0 = -capex, cols 1..H = yearly FCF (+ terminal value in final year)
+    cfs = np.zeros((n_simulations, horizon_years + 1), dtype=float)
+    cfs[:, 0] = -capex
+    rev_t = y1_rev.copy()
+    for yr in range(1, horizon_years + 1):
+        if yr > 1:
+            rev_t = rev_t * (1.0 + growth)
+        fcf_t = rev_t * margin
+        if yr == horizon_years:
+            fcf_t = fcf_t + np.maximum(0.0, fcf_t) * terminal_fcf_multiple
+        cfs[:, yr] = fcf_t
+
+    t_idx = np.arange(horizon_years + 1, dtype=float)[None, :]
+    disc_factors = (1.0 + wacc[:, None]) ** t_idx
+    npvs = np.sum(cfs / disc_factors, axis=1)
+    irrs = _vectorized_bisection_irr(cfs) * 100.0
+
+    prob_pos = float(np.mean(npvs > 0.0) * 100.0)
+    p5, p50, p95 = np.percentile(npvs, [5, 50, 95])
+    irr_p5, irr_p95 = np.percentile(irrs, [5, 95])
+
+    # Spearman rank correlation tornado sensitivity
+    factors = {
+        "year1_revenue": y1_rev,
+        "fcf_margin": margin,
+        "annual_growth_rate": growth,
+        "initial_capex": capex,
+        "wacc_discount_rate": wacc,
+    }
+    sens_rows: list[dict[str, object]] = []
+    for name, arr in factors.items():
+        rho, _ = stats.spearmanr(arr, npvs)
+        rho_val = 0.0 if math.isnan(float(rho)) else float(rho)
+        sens_rows.append(
+            {
+                "risk_factor": name,
+                "spearman_corr_with_npv": round(rho_val, 4),
+                "abs_impact": round(abs(rho_val), 4),
+                "direction": "UPSIDE_DRIVER" if rho_val >= 0 else "DOWNSIDE_COST_DRIVER",
+            }
+        )
+    tornado = pd.DataFrame(sens_rows).sort_values("abs_impact", ascending=False).reset_index(drop=True)
+    total_abs = float(tornado["abs_impact"].sum())
+    tornado["variance_share_pct"] = (
+        (tornado["abs_impact"] / total_abs * 100.0).round(2) if total_abs > 0 else 0.0
+    )
+
+    return MonteCarloRiskReport(
+        n_simulations=n_simulations,
+        prob_npv_positive_pct=round(prob_pos, 2),
+        mean_npv=round(float(np.mean(npvs)), 2),
+        std_npv=round(float(np.std(npvs, ddof=1)), 2),
+        p5_npv_var=round(float(p5), 2),
+        p50_npv=round(float(p50), 2),
+        p95_npv=round(float(p95), 2),
+        mean_irr_pct=round(float(np.mean(irrs)), 2),
+        p5_irr_pct=round(float(irr_p5), 2),
+        p95_irr_pct=round(float(irr_p95), 2),
+        top_risk_driver=str(tornado.iloc[0]["risk_factor"]),
+        tornado_sensitivity_table=tornado,
+    )
+
+
+def _js_divergence_term(p: float, q: float) -> float:
+    """Single-element Jensen-Shannon divergence contribution (bits)."""
+    eps = 1e-12
+    p_s = max(eps, p)
+    q_s = max(eps, q)
+    m = 0.5 * (p_s + q_s)
+    return 0.5 * (p_s * math.log2(p_s / m) + q_s * math.log2(q_s / m))
+
+
+def run_adtributor_root_cause(
+    df_cube: pd.DataFrame,
+    *,
+    dim_cols: list[str],
+    baseline_col: str = "baseline_revenue",
+    actual_col: str = "actual_revenue",
+    top_n: int = 8,
+) -> AdtributorRootCauseReport:
+    """Pinpoint multi-dimensional metric anomaly root causes via Adtributor (EP + JSD Surprise)."""
+    missing = (set(dim_cols) | {baseline_col, actual_col}) - set(df_cube.columns)
+    if missing:
+        raise ValueError(f"Missing columns for Adtributor drill-down: {sorted(missing)}")
+
+    work = df_cube[[*dim_cols, baseline_col, actual_col]].dropna().copy()
+    tot_base = float(work[baseline_col].sum())
+    tot_act = float(work[actual_col].sum())
+    tot_delta = tot_act - tot_base
+    if abs(tot_delta) < 1e-9:
+        raise ValueError("Total actual equals baseline; no metric anomaly to attribute.")
+
+    tot_delta_pct = (tot_delta / tot_base * 100.0) if abs(tot_base) > 1e-9 else 0.0
+    direction = "DROP (指标下跌异动)" if tot_delta < 0 else "SURGE (指标暴涨异动)"
+
+    dim_rows: list[dict[str, object]] = []
+    slice_rows: list[dict[str, object]] = []
+
+    for dim in dim_cols:
+        grp = work.groupby(dim, as_index=False)[[baseline_col, actual_col]].sum()
+        dim_surprise = 0.0
+        for _, row in grp.iterrows():
+            b_val = float(row[baseline_col])
+            a_val = float(row[actual_col])
+            delta = a_val - b_val
+            p_share = b_val / tot_base if tot_base > 0 else 0.0
+            q_share = a_val / tot_act if tot_act > 0 else 0.0
+            surprise = _js_divergence_term(p_share, q_share)
+            dim_surprise += surprise
+            ep_pct = (delta / tot_delta) * 100.0
+            same_dir = (delta * tot_delta) > 0
+            slice_rows.append(
+                {
+                    "dimension": dim,
+                    "slice_value": str(row[dim]),
+                    "baseline": round(b_val, 2),
+                    "actual": round(a_val, 2),
+                    "delta": round(delta, 2),
+                    "delta_pct": round((delta / b_val * 100.0) if b_val > 0 else 0.0, 2),
+                    "explanatory_power_pct": round(ep_pct, 2),
+                    "js_surprise": round(surprise, 6),
+                    "same_direction": same_dir,
+                }
+            )
+        dim_rows.append({"dimension": dim, "total_js_surprise": round(dim_surprise, 6)})
+
+    dim_rank_df = (
+        pd.DataFrame(dim_rows).sort_values("total_js_surprise", ascending=False).reset_index(drop=True)
+    )
+    slices_df = pd.DataFrame(slice_rows)
+    same_dir_slices = (
+        slices_df[slices_df["same_direction"]]
+        .sort_values(["explanatory_power_pct", "js_surprise"], ascending=False)
+        .reset_index(drop=True)
+    )
+
+    top_dim = str(dim_rank_df.iloc[0]["dimension"])
+    top_slice_row = same_dir_slices.iloc[0]
+    top_single_slice = f"{top_slice_row['dimension']}={top_slice_row['slice_value']}"
+    top_single_ep = float(top_slice_row["explanatory_power_pct"])
+
+    # 2-Way multi-dimensional interaction drill-down across top 2 surprising dimensions
+    best_pair_name = top_single_slice
+    best_pair_ep = top_single_ep
+    if len(dim_cols) >= 2:
+        top_two_dims = dim_rank_df["dimension"].head(2).tolist()
+        d1, d2 = str(top_two_dims[0]), str(top_two_dims[1])
+        pair_grp = work.groupby([d1, d2], as_index=False)[[baseline_col, actual_col]].sum()
+        pair_grp["delta"] = pair_grp[actual_col] - pair_grp[baseline_col]
+        pair_grp["ep_pct"] = (pair_grp["delta"] / tot_delta) * 100.0
+        pair_grp = pair_grp[(pair_grp["delta"] * tot_delta) > 0].sort_values(
+            "ep_pct", ascending=False
+        )
+        if not pair_grp.empty:
+            p_top = pair_grp.iloc[0]
+            best_pair_name = f"{d1}={p_top[d1]} | {d2}={p_top[d2]}"
+            best_pair_ep = round(float(p_top["ep_pct"]), 2)
+
+    return AdtributorRootCauseReport(
+        total_baseline=round(tot_base, 2),
+        total_actual=round(tot_act, 2),
+        total_delta=round(tot_delta, 2),
+        total_delta_pct=round(tot_delta_pct, 2),
+        anomaly_direction=direction,
+        top_single_dimension=top_dim,
+        top_single_slice=top_single_slice,
+        top_single_explanatory_power_pct=round(top_single_ep, 2),
+        top_interaction_culprit=best_pair_name,
+        top_interaction_explanatory_power_pct=round(best_pair_ep, 2),
+        dimension_surprise_ranking=dim_rank_df,
+        top_root_cause_slices=same_dir_slices.head(top_n).reset_index(drop=True),
+    )
+
+
+def generate_root_cause_anomaly_benchmark(
+    seed: int = 42,
+) -> tuple[pd.DataFrame, DataProvenanceRecord]:
+    """Generate a 192-cell Class-S multi-dimensional cube with an injected East×Delivery collapse."""
+    rng = np.random.default_rng(seed)
+    regions = ["East", "North", "South", "West"]
+    channels = ["MiniApp_Pickup", "Delivery", "DineIn"]
+    categories = ["Signature_Coffee", "Tea_Beverage", "Bakery_Food", "Merchandise"]
+    store_tiers = ["Tier1", "NewTier1", "Tier2", "Tier3"]
+
+    rows: list[dict[str, object]] = []
+    for reg in regions:
+        for ch in channels:
+            for cat in categories:
+                for tier in store_tiers:
+                    reg_w = 1.6 if reg == "East" else 1.0
+                    ch_w = 1.5 if ch == "Delivery" else 1.0
+                    cat_w = 1.8 if cat == "Signature_Coffee" else 0.85
+                    base_rev = round(
+                        12000.0 * reg_w * ch_w * cat_w * float(rng.uniform(0.85, 1.15)), 2
+                    )
+                    # Normal +/-1.5% noise everywhere EXCEPT injected -58% shock in East × Delivery
+                    if reg == "East" and ch == "Delivery":
+                        shock = 0.42 if cat == "Signature_Coffee" else 0.58
+                        act_rev = round(base_rev * shock, 2)
+                    else:
+                        act_rev = round(base_rev * float(rng.uniform(0.985, 1.015)), 2)
+                    rows.append(
+                        {
+                            "region": reg,
+                            "channel": ch,
+                            "category": cat,
+                            "store_tier": tier,
+                            "baseline_revenue": base_rev,
+                            "actual_revenue": act_rev,
+                        }
+                    )
+    df_cube = pd.DataFrame(rows)
+    prov = build_provenance_record(
+        df_cube,
+        dataset_id="SYNTH_ANOMALY_CUBE_V6",
+        industry_domain="全行业多维经营异动根因自动下钻 (Multi-Dimensional Adtributor Cube)",
+        source_category="Class-S: Programmatic Synthetic Simulation (seed=42)",
+        source_description="192个多维切片(4大区×3渠道×4品类×4城市线级)的预期与实际营收立方体，预置华东×外卖渠道-58%断崖式异动（0隐私数据）",
+        time_span="2026-W42 Expected vs Actual Multi-Dim Cube",
+        acquisition_method="ba_agent.analytics.finance_risk_rootcause.generate_root_cause_anomaly_benchmark(seed=42)",
+    )
+    return df_cube, prov
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/eda/data_hygiene.py (SHA256: 13f9f8969f44b8e4)
+# ============================================================================
+
+"""Automated EDA profiler, multi-format loader, and deterministic dirty-data cleaning engine."""
+
+
+
+@dataclass(frozen=True)
+class DataHygieneReport:
+    """Auditable data quality profiling and cleaning reconciliation report."""
+
+    dataset_id: str
+    raw_rows: int
+    raw_columns: int
+    clean_rows: int
+    duplicate_pk_removed: int
+    null_critical_removed: int
+    negative_anomalies_removed: int
+    iqr_outliers_flagged: int
+    retention_rate_pct: float
+    null_rate_by_column: dict[str, float]
+    numeric_summary: dict[str, dict[str, float]]
+    accounting_closed: bool
+
+
+def load_compliant_business_table(
+    source: pd.DataFrame | str | Path,
+    *,
+    dataset_id: str,
+    industry_domain: str,
+    source_category: str,
+    source_description: str,
+    time_span: str,
+    acquisition_method: str,
+) -> tuple[pd.DataFrame, DataProvenanceRecord]:
+    """Load CSV/Parquet/Excel/JSON or DataFrame and enforce mandatory Zero-PII & provenance gate."""
+    if isinstance(source, pd.DataFrame):
+        df = source.copy()
+    else:
+        path = Path(source)
+        if not path.exists():
+            raise FileNotFoundError(f"Data file not found: {path}")
+        suffix = path.suffix.lower()
+        if suffix == ".csv":
+            df = pd.read_csv(path)
+        elif suffix == ".parquet":
+            df = pd.read_parquet(path)
+        elif suffix in {".xlsx", ".xls"}:
+            df = pd.read_excel(path)
+        elif suffix == ".json":
+            df = pd.read_json(path)
+        else:
+            raise ValueError(f"Unsupported table file format: '{suffix}'")
+
+    provenance = build_provenance_record(
+        df,
+        dataset_id=dataset_id,
+        industry_domain=industry_domain,
+        source_category=source_category,
+        source_description=source_description,
+        time_span=time_span,
+        acquisition_method=acquisition_method,
+    )
+    return df, provenance
+
+
+def profile_and_clean_dataset(
+    df: pd.DataFrame,
+    *,
+    dataset_id: str,
+    primary_key: str | None = None,
+    critical_not_null_cols: tuple[str, ...] = (),
+    non_negative_cols: tuple[str, ...] = (),
+    date_cols: tuple[str, ...] = (),
+    iqr_outlier_cols: tuple[str, ...] = (),
+) -> tuple[pd.DataFrame, DataHygieneReport]:
+    """Profile raw dataset quality, remove structural defects, flag IQR outliers, and verify closure."""
+    raw_rows = len(df)
+    raw_columns = len(df.columns)
+    if raw_rows == 0:
+        raise ValueError(f"Dataset '{dataset_id}' is empty (0 rows).")
+
+    null_rates = {
+        str(col): round(float(df[col].isna().mean() * 100.0), 2) for col in df.columns
+    }
+
+    work = df.copy()
+
+    # Step 1: Normalize date columns so unparseable strings become NaT
+    for dcol in date_cols:
+        if dcol in work.columns:
+            work[dcol] = pd.to_datetime(work[dcol], errors="coerce")
+
+    # Step 2: Remove duplicate primary keys (keep first occurrence)
+    dup_removed = 0
+    if primary_key and primary_key in work.columns:
+        before = len(work)
+        work = work.drop_duplicates(subset=[primary_key], keep="first").copy()
+        dup_removed = before - len(work)
+
+    # Step 3: Remove rows missing critical required columns (including unparseable dates)
+    crit_cols = [c for c in (*critical_not_null_cols, *date_cols) if c in work.columns]
+    # Deduplicate column names while preserving order
+    crit_cols_unique = list(dict.fromkeys(crit_cols))
+    null_crit_removed = 0
+    if crit_cols_unique:
+        before = len(work)
+        work = work.dropna(subset=crit_cols_unique).copy()
+        null_crit_removed = before - len(work)
+
+    # Step 4: Remove invalid negative business anomalies (e.g. negative quantity or negative price)
+    neg_removed = 0
+    valid_non_neg = [c for c in non_negative_cols if c in work.columns]
+    if valid_non_neg:
+        before = len(work)
+        neg_mask = pd.Series(False, index=work.index)
+        for ncol in valid_non_neg:
+            numeric_series = pd.to_numeric(work[ncol], errors="coerce")
+            neg_mask = neg_mask | (numeric_series < 0) | numeric_series.isna()
+        work = work.loc[~neg_mask].copy()
+        neg_removed = before - len(work)
+
+    # Step 5: Flag statistical extreme outliers via 1.5 * IQR rule (flagged, not blindly dropped)
+    outlier_flag = pd.Series(False, index=work.index)
+    for ocol in iqr_outlier_cols:
+        if ocol in work.columns and len(work) >= 4:
+            s = pd.to_numeric(work[ocol], errors="coerce").dropna()
+            if not s.empty:
+                q1 = float(s.quantile(0.25))
+                q3 = float(s.quantile(0.75))
+                iqr = q3 - q1
+                upper_fence = q3 + 1.5 * iqr
+                lower_fence = q1 - 1.5 * iqr
+                col_vals = pd.to_numeric(work[ocol], errors="coerce")
+                outlier_flag = outlier_flag | (col_vals > upper_fence) | (col_vals < lower_fence)
+
+    work["is_iqr_outlier"] = outlier_flag
+    outliers_count = int(outlier_flag.sum())
+
+    clean_rows = len(work)
+    accounting_closed = (
+        raw_rows - dup_removed - null_crit_removed - neg_removed
+    ) == clean_rows
+    retention_pct = round((clean_rows / raw_rows) * 100.0, 2)
+
+    numeric_summary: dict[str, dict[str, float]] = {}
+    for col in work.select_dtypes(include=[np.number]).columns:
+        s = work[col].dropna()
+        if not s.empty:
+            numeric_summary[str(col)] = {
+                "sum": round(float(s.sum()), 2),
+                "mean": round(float(s.mean()), 2),
+                "median": round(float(s.median()), 2),
+                "min": round(float(s.min()), 2),
+                "max": round(float(s.max()), 2),
+            }
+
+    report = DataHygieneReport(
+        dataset_id=dataset_id,
+        raw_rows=raw_rows,
+        raw_columns=raw_columns,
+        clean_rows=clean_rows,
+        duplicate_pk_removed=dup_removed,
+        null_critical_removed=null_crit_removed,
+        negative_anomalies_removed=neg_removed,
+        iqr_outliers_flagged=outliers_count,
+        retention_rate_pct=retention_pct,
+        null_rate_by_column=null_rates,
+        numeric_summary=numeric_summary,
+        accounting_closed=accounting_closed,
+    )
+    return work.reset_index(drop=True), report
+
+
+def generate_dirty_omniretail_benchmark(
+    seed: int = 42,
+) -> tuple[pd.DataFrame, DataProvenanceRecord, dict[str, int]]:
+    """Generate a 1,200-row Class-S synthetic dirty transaction ledger with exact Ground Truth.
+
+    Injected defects over 1,135 valid base orders + 35 duplicates + 18 negative anomalies + 12 missing dates:
+        Total raw rows = 1,200
+        Duplicate order_id rows = 35
+        Missing order_date rows = 12
+        Negative quantity/amount rows = 18
+        Expected clean rows = 1,135 (including 10 high-value corporate bulk orders flagged as IQR outliers)
+    """
+    rng = np.random.default_rng(seed)
+    n_valid = 1135
+
+    base_dates = pd.date_range("2026-07-01", "2026-09-30", freq="D")
+    chosen_dates = rng.choice(base_dates, size=n_valid)
+    date_strs = [pd.Timestamp(d).strftime("%Y-%m-%d") for d in chosen_dates]
+
+    quantities = rng.integers(1, 6, size=n_valid).astype(int)
+    list_prices = rng.choice([14.0, 16.0, 18.0, 22.0, 26.0], size=n_valid)
+    discount_rates = rng.choice([0.0, 0.15, 0.30, 0.45], p=[0.25, 0.30, 0.30, 0.15], size=n_valid)
+    net_amounts = (quantities * list_prices * (1.0 - discount_rates)).round(2)
+
+    # Inject 10 legitimate high-value enterprise group orders (extreme IQR outliers, not errors)
+    quantities[:10] = 150
+    net_amounts[:10] = (150 * 18.0 * 0.85)
+
+    member_hashes = [
+        anonymize_identifier(f"SYNTH_MEMBER_{idx % 320:04d}") for idx in range(n_valid)
+    ]
+
+    valid_df = pd.DataFrame(
+        {
+            "order_id": [f"ORD-2026Q3-{i:05d}" for i in range(1, n_valid + 1)],
+            "store_id": rng.choice([f"STR-{i:03d}" for i in range(1, 25)], size=n_valid),
+            "region": rng.choice(["East", "North", "South", "West"], p=[0.4, 0.25, 0.2, 0.15], size=n_valid),
+            "channel": rng.choice(["MiniApp_Pickup", "Delivery", "DineIn"], p=[0.55, 0.30, 0.15], size=n_valid),
+            "member_id_sha256": member_hashes,
+            "order_date": date_strs,
+            "quantity": quantities,
+            "gross_amount": (quantities * list_prices).round(2),
+            "net_amount": net_amounts,
+        }
+    )
+
+    # Defect 1: 35 exact duplicate primary-key rows
+    dup_df = valid_df.iloc[20:55].copy()
+
+    # Defect 2: 12 rows with missing/corrupted order_date (unique order_ids)
+    null_date_df = pd.DataFrame(
+        {
+            "order_id": [f"ORD-NULLDATE-{i:03d}" for i in range(1, 13)],
+            "store_id": "STR-001",
+            "region": "East",
+            "channel": "MiniApp_Pickup",
+            "member_id_sha256": [anonymize_identifier(f"SYNTH_ND_{i}") for i in range(12)],
+            "order_date": [None] * 8 + ["INVALID_DATE"] * 4,
+            "quantity": 2,
+            "gross_amount": 36.0,
+            "net_amount": 25.2,
+        }
+    )
+
+    # Defect 3: 18 rows with invalid negative quantity or negative net_amount (POS test voids)
+    neg_df = pd.DataFrame(
+        {
+            "order_id": [f"ORD-NEGVOID-{i:03d}" for i in range(1, 19)],
+            "store_id": "STR-002",
+            "region": "North",
+            "channel": "Delivery",
+            "member_id_sha256": [anonymize_identifier(f"SYNTH_NEG_{i}") for i in range(18)],
+            "order_date": "2026-08-15",
+            "quantity": [-1] * 9 + [2] * 9,
+            "gross_amount": 32.0,
+            "net_amount": [19.8] * 9 + [-19.8] * 9,
+        }
+    )
+
+    raw_dirty_df = pd.concat([valid_df, dup_df, null_date_df, neg_df], ignore_index=True)
+    # Shuffle deterministically
+    shuffled_idx = rng.permutation(len(raw_dirty_df))
+    raw_dirty_df = raw_dirty_df.iloc[shuffled_idx].reset_index(drop=True)
+
+    provenance = build_provenance_record(
+        raw_dirty_df,
+        dataset_id="SYNTH_DIRTY_ORDERS_V2",
+        industry_domain="全渠道连锁零售与电商订单流水 (Omnichannel Retail & Order Hygiene)",
+        source_category="Class-S: Programmatic Synthetic Simulation (seed=42, Salted SHA-256 IDs)",
+        source_description="含预置重复主键(35条)、缺失/非法日期(12条)、异常负金额/负数量废单(18条)及大额团单离群值(10条)的1,200行脏数据基准集",
+        time_span="2026-07-01 to 2026-09-30 (2026-Q3 Daily Orders)",
+        acquisition_method="ba_agent.eda.data_hygiene.generate_dirty_omniretail_benchmark(seed=42)",
+    )
+
+    ground_truth = {
+        "raw_rows": 1200,
+        "duplicate_pk_removed": 35,
+        "null_critical_removed": 12,
+        "negative_anomalies_removed": 18,
+        "expected_clean_rows": 1135,
+        "injected_group_outliers": 10,
+    }
+    return raw_dirty_df, provenance, ground_truth
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/llm/gemini_client.py (SHA256: 4f7abd826a4c8623)
+# ============================================================================
+
+"""Official Google Gemini Interactions API client wrapper (google-genai >= 3.5.0)."""
+
+
+
+@dataclass(frozen=True)
+class GeminiTurnResult:
+    """Normalized response from a Gemini Interactions API call."""
+
+    interaction_id: str
+    model: str
+    output_text: str
+    total_tokens: int | None = None
+
+
+class GeminiInteractionsClient:
+    """Wrapper around google-genai Interactions API adhering to Gemini 4 best practices.
+
+    Note:
+        Per Gemini 4 API specifications, custom sampling parameters (`temperature`,
+        `top_p`, `top_k`) are omitted because Gemini 4 manages reasoning sampling natively.
+    """
+
+    def __init__(self, settings: AgentSettings | None = None) -> None:
+        self.settings = settings or AgentSettings()
+        client_kwargs: dict[str, Any] = {}
+        if self.settings.gemini_api_key:
+            client_kwargs["api_key"] = self.settings.gemini_api_key
+        self._client = genai.Client(**client_kwargs)
+
+    def interact(
+        self,
+        *,
+        prompt: str,
+        system_instruction: str | None = None,
+        model: str | None = None,
+        previous_interaction_id: str | None = None,
+        max_output_tokens: int | None = None,
+        tools: list[Any] | None = None,
+    ) -> GeminiTurnResult:
+        target_model = model or self.settings.gemini_coder_model
+        kwargs: dict[str, Any] = {
+            "model": target_model,
+            "input": prompt,
+        }
+        if system_instruction:
+            kwargs["system_instruction"] = system_instruction
+        if previous_interaction_id:
+            kwargs["previous_interaction_id"] = previous_interaction_id
+        if max_output_tokens is not None:
+            kwargs["generation_config"] = {"max_output_tokens": max_output_tokens}
+        if tools:
+            kwargs["tools"] = tools
+
+        interaction = self._client.interactions.create(**kwargs)
+        total_tokens = getattr(getattr(interaction, "usage", None), "total_tokens", None)
+        return GeminiTurnResult(
+            interaction_id=str(interaction.id),
+            model=target_model,
+            output_text=interaction.output_text or "",
+            total_tokens=total_tokens,
+        )
+
+
+# ============================================================================
+# REPO MODULE: src/ba_agent/agents/code_act_pipeline.py (SHA256: e9e9b2757b7fa25a)
+# ============================================================================
+
+"""Five-Stage Code-Act Business Analysis Pipeline with Self-Healing & Critic Audit.
+
+Stages:
+0. Zero-PII & Data Provenance Gate (`load_compliant_business_table`)
+1. Automated Data Hygiene & Lead Planner (`profile_and_clean_dataset` + `AnalysisPlan`)
+2. Code-Act Analyst + Stateful DuckDB/Python Sandbox + Self-Healing Retry Loop
+3. Critic Numerical Reconciliation & Output Privacy Auditor
+4. Pyramid-Principle Consulting Report Synthesizer
+"""
+
+
+
+CODE_BLOCK_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class TableInputSpec:
+    """Input dataset wrapper carrying mandatory provenance metadata and hygiene rules."""
+
+    table_name: str
+    source: pd.DataFrame | str | Path
+    industry_domain: str
+    source_category: str
+    source_description: str
+    time_span: str
+    acquisition_method: str
+    primary_key: str | None = None
+    critical_not_null_cols: tuple[str, ...] = ()
+    non_negative_cols: tuple[str, ...] = ()
+    date_cols: tuple[str, ...] = ()
+    iqr_outlier_cols: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class AnalysisPlan:
+    """Structured MECE plan produced by the Orchestrator stage."""
+
+    question: str
+    industry_domain: str
+    hypotheses: list[str]
+    target_tables: list[str]
+
+
+@dataclass(frozen=True)
+class CodeActAttemptRecord:
+    """Execution trace of a single Code-Act generation and sandbox run attempt."""
+
+    attempt: int
+    code: str
+    success: bool
+    stdout: str
+    error_type: str | None
+    traceback_excerpt: str | None
+    elapsed_ms: float
+
+
+@dataclass(frozen=True)
+class CriticAuditReport:
+    """Independent audit verdict produced by the Critic & Privacy Auditor stage."""
+
+    verdict: str
+    zero_pii_passed: bool
+    accounting_closed: bool
+    metrics_verified: int
+    checks_passed: list[str]
+    issues: list[str]
+
+
+@dataclass(frozen=True)
+class AgentPipelineResult:
+    """Complete deliverable bundle returned by `CodeActBusinessAgent.analyze()`."""
+
+    version: str
+    plan: AnalysisPlan
+    provenance_records: list[DataProvenanceRecord]
+    hygiene_reports: dict[str, DataHygieneReport]
+    code_attempts: list[CodeActAttemptRecord]
+    computed_metrics: dict[str, Any]
+    audit_report: CriticAuditReport
+    executive_report_markdown: str
+    used_self_healing: bool
+
+
+CodeGeneratorFn = Callable[
+    [str, AnalysisPlan, dict[str, list[str]], str | None, int],
+    str,
+]
+
+
+def extract_python_code(raw_response: str) -> str:
+    """Extract executable Python source from Markdown code fences or raw response."""
+    match = CODE_BLOCK_RE.search(raw_response)
+    if match:
+        return match.group(1).strip()
+    return raw_response.strip()
+
+
+def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> str:
+    """Classify business problem into one of the core industry/analytical domains."""
+    all_cols = {c.lower() for cols in schemas.values() for c in cols}
+    q_lower = question.lower()
+
+    if any(
+        k in q_lower
+        for k in ("杜邦", "dupont", "三表", "蒙特卡洛", "monte carlo", "根因", "下钻", "异动", "adtributor", "root cause")
+    ) or {"baseline_revenue", "actual_revenue"} <= all_cols:
+        return "finance_risk_rootcause"
+    if any(
+        k in q_lower
+        for k in ("留存", "同期群", "cohort", "rfm", "ltv", "生命周期", "帕累托", "基尼", "沉睡", "复购")
+    ):
+        return "customer_lifecycle_growth"
+    if any(
+        k in q_lower
+        for k in ("a/b", "ab实验", "显著性", "因果", "双重差分", "did", "分流", "cannibalization", "价格弹性")
+    ) or {"is_exposed_nearby", "is_post"} <= all_cols or {"variant", "net_order_value"} <= all_cols:
+        return "causal_ab_experiment_did"
+    if any(
+        k in q_lower
+        for k in ("sarimax", "时间序列", "lightgbm", "shap", "流失预警", "churn", "销量预测", "杯量预测")
+    ) or {"promo_discount_pct", "daily_cups"} <= all_cols or "churned_30d" in all_cols:
+        return "forecasting_ml_shap"
+    if {"cups_curr", "tenure_months"} <= all_cols or any(
+        k in q_lower for k in ("门店", "杯量", "同店", "sssg", "零售", "store")
+    ):
+        return "chain_retail_fb"
+    if {"impressions", "ad_spend", "return_rate"} <= all_cols or any(
+        k in q_lower for k in ("roas", "投流", "退货率", "电商", "直播", "channel")
+    ):
+        return "ecommerce_omnichannel"
+    if {"starting_mrr", "expansion_mrr"} <= all_cols or any(
+        k in q_lower for k in ("saas", "arr", "mrr", "ndr", "订阅")
+    ):
+        return "saas_subscription"
+    if any(k in q_lower for k in ("产线", "制造业", "量本利", "库存周转", "cvp", "ccc")):
+        return "manufacturing_supply_chain"
+    if any(k in q_lower for k in ("dcf", "npv", "估值", "折现", "财报")):
+        return "corporate_finance_strategy"
+    return "omnichannel_operations_general"
+
+
+def build_default_mece_hypotheses(industry: str) -> list[str]:
+    """Generate structured MECE analytical hypotheses tailored to the detected industry."""
+    mapping = {
+        "finance_risk_rootcause": [
+            "H1 (维度惊奇度定位): 在区域、渠道、品类与城市线级等多维组合中，哪个维度的分布偏移 Jensen-Shannon 散度(Surprise)最高？",
+            "H2 (解释力与交叉罪魁祸首): 哪个单维及二维交叉切片(如 East × Delivery)贡献了最高比例的总异动解释力(Explanatory Power)？",
+            "H3 (财务风险与概率边界): 若涉及财务与投资决策，三表勾稽与五因子杜邦是否闭合？10,000次蒙特卡洛下的 P5 极端回撤(VaR)与盈利概率是否可控？",
+        ],
+        "forecasting_ml_shap": [
+            "H1 (样本外泛化精度): 必须采用时间先后切分(Holdout Backtest)校验预测 MAPE/RMSE 或流失分类 ROC-AUC，杜绝仅用训练集拟合度夸大预测能力；",
+            "H2 (置信边界与风险缓冲): 销量/营收预测需同步输出 80% 与 95% 置信区间供供应链安全库存测算；",
+            "H3 (SHAP 可解释驱动因子): 量化拆解促销折扣、天气降雨、星期效应或客诉/未购天数对预测结果的正负向边际贡献(TreeSHAP)。",
+        ],
+        "causal_ab_experiment_did": [
+            "H1 (前置统计假设与功效检验): 实验指标是否满足正态分布与方差齐性？样本量是否达到 80% 统计功效(Power)以防将随机噪音误判为真实增长？",
+            "H2 (因果净效应隔离): 在扣除同期季节性/大盘自然波动（对照组趋势）后，策略/加密开店的净因果效应(DID / Lift)与 95% 置信区间是否统计显著(p < 0.05)？",
+        ],
+        "customer_lifecycle_growth": [
+            "H1 (同期群留存与衰减): 各获客月度 Cohort 的次月/三月留存衰减速度(lambda)与 12 个月预测累计 LTV 是否覆盖获客成本？",
+            "H2 (RFM 价值分层与预警): 高净值核心客(Champions)贡献了多大营收占比？存在多少高价值沉睡预警客(At-Risk)与高补贴低毛利羊毛客？",
+            "H3 (帕累托与基尼风险): 头部 20% 客户的营收占比与基尼系数是否显示出过度依赖少数大客的集中度风险？",
+        ],
+        "chain_retail_fb": [
+            "H1 (数据质量与口径): 原始流水是否存在重复单、异常负金额废单或未满12个月新店混入同店口径？",
+            "H2 (量价与区域归因): 核心营收与毛利波动是由单店杯量/单量变化驱动，还是由折扣补贴导致的实收ASP下滑驱动？",
+            "H3 (渠道与离群结构): 小程序自提、外卖与堂食渠道的净实收贡献及大额团单离群占比如何分布？",
+        ],
+        "ecommerce_omnichannel": [
+            "H1 (漏斗转化效率): 各投放渠道从曝光到点击(CTR)再到下单(CVR)的转化瓶颈位于哪一环？",
+            "H2 (退货侵蚀效应): 高毛ROAS渠道（如短视频直播）在扣除退货率与商品成本后，净实收ROAS与净边际贡献是否为正？",
+        ],
+        "saas_subscription": [
+            "H1 (经常性收入留存): 存量客户增购(Expansion)能否覆盖流失(Churn)，NDR是否维持在100%健康线以上？",
+            "H2 (客户分层结构): 不同订阅等级(Pro/Enterprise/Strategic)的MRR贡献集中度与流失风险如何？",
+        ],
+    }
+    return mapping.get(
+        industry,
+        [
+            "H1 (数据治理核验): 剔除重复主键、缺失日期与负值废单后，有效样本留存率与勾稽关系是否闭合？",
+            "H2 (核心指标拆解): 核心经营规模、均值/中位数分布、Top区域/渠道贡献度及离群值影响有多大？",
+        ],
+    )
+
+
+def synthesize_deterministic_analysis_code(
+    question: str,
+    plan: AnalysisPlan,
+    schemas: dict[str, list[str]],
+    error_feedback: str | None,
+    attempt: int,
+) -> str:
+    """Built-in deterministic Code-Act Python+DuckDB code synthesizer (offline & fallback mode)."""
+    _ = (question, error_feedback, attempt)
+    primary_table = plan.target_tables[0]
+    cols = set(schemas[primary_table])
+
+    if plan.industry_domain == "finance_risk_rootcause" and {
+        "baseline_revenue",
+        "actual_revenue",
+    } <= cols:
+        return f'''```python
+dim_candidates = [
+    c for c in {primary_table}.columns
+    if c not in {{"baseline_revenue", "actual_revenue", "is_iqr_outlier"}}
+]
+rca_rep = run_adtributor_root_cause(
+    {primary_table},
+    dim_cols=dim_candidates,
+    baseline_col="baseline_revenue",
+    actual_col="actual_revenue",
+    top_n=6,
+)
+ANALYSIS_METRICS = {{
+    "total_baseline": rca_rep.total_baseline,
+    "total_actual": rca_rep.total_actual,
+    "total_delta": rca_rep.total_delta,
+    "total_delta_pct": rca_rep.total_delta_pct,
+    "top_single_dimension": rca_rep.top_single_dimension,
+    "top_single_slice": rca_rep.top_single_slice,
+    "top_single_explanatory_power_pct": rca_rep.top_single_explanatory_power_pct,
+    "top_interaction_culprit": rca_rep.top_interaction_culprit,
+    "top_interaction_explanatory_power_pct": rca_rep.top_interaction_explanatory_power_pct,
+}}
+print("=== Adtributor Dimension Surprise (JSD) Ranking ===")
+print(rca_rep.dimension_surprise_ranking.to_string(index=False))
+print("\\n=== Top Root-Cause Anomaly Slices ===")
+print(rca_rep.top_root_cause_slices.to_string(index=False))
+print(
+    f"\\n>>> Pinpointed 2-Way Culprit: {{rca_rep.top_interaction_culprit}} "
+    f"(Explanatory Power={{rca_rep.top_interaction_explanatory_power_pct}}%)"
+)
+```'''
+
+    if plan.industry_domain == "forecasting_ml_shap" and {
+        "order_date",
+        "daily_cups",
+        "promo_discount_pct",
+    } <= cols:
+        return f'''```python
+ts_rep = forecast_seasonal_time_series(
+    {primary_table},
+    date_col="order_date",
+    target_col="daily_cups",
+    horizon=14,
+    seasonal_period=7,
+    method="sarimax",
+)
+feat_cols = [
+    c for c in ["day_of_week", "is_weekend", "is_holiday", "temperature_c", "rain_mm", "promo_discount_pct", "lag_7d_cups"]
+    if c in {primary_table}.columns
+]
+lgb_rep = train_lightgbm_demand_with_shap(
+    {primary_table},
+    feature_cols=feat_cols,
+    target_col="daily_cups",
+    seed=42,
+)
+ANALYSIS_METRICS = {{
+    "ts_model": ts_rep.model_name,
+    "ts_backtest_mape_pct": ts_rep.backtest_mape_pct,
+    "forecast_14d_total_cups": ts_rep.forecast_total,
+    "forecast_14d_daily_mean": ts_rep.forecast_mean,
+    "lgb_test_mape_pct": lgb_rep.test_mape_pct,
+    "lgb_test_r2": lgb_rep.test_r2,
+    "shap_top_positive_driver": lgb_rep.top_positive_driver,
+    "shap_top_negative_driver": lgb_rep.top_negative_driver,
+}}
+print("=== 14-Day Seasonal Forecast (First 5 Days) ===")
+print(ts_rep.forecast_table.head(5).to_string(index=False))
+print("\\n=== LightGBM TreeSHAP Feature Driver Attribution ===")
+print(lgb_rep.shap_driver_table.to_string(index=False))
+```'''
+
+    if plan.industry_domain == "forecasting_ml_shap" and "churned_30d" in cols:
+        return f'''```python
+feat_cols = [
+    c for c in ["recency_days", "orders_90d", "avg_discount_rate", "complaint_tickets", "tenure_months"]
+    if c in {primary_table}.columns
+]
+churn_rep = train_churn_prediction_with_shap(
+    {primary_table},
+    feature_cols=feat_cols,
+    target_col="churned_30d",
+    seed=42,
+)
+ANALYSIS_METRICS = {{
+    "base_churn_rate_pct": churn_rep.base_churn_rate_pct,
+    "test_roc_auc": churn_rep.test_roc_auc,
+    "precision_at_top_20_pct": churn_rep.precision_at_top_20_pct,
+    "high_risk_customer_count": churn_rep.high_risk_customer_count,
+    "top_churn_risk_driver": churn_rep.top_churn_risk_driver,
+}}
+print("=== LightGBM Customer Churn TreeSHAP Drivers ===")
+print(churn_rep.shap_driver_table.to_string(index=False))
+```'''
+
+    if plan.industry_domain == "causal_ab_experiment_did" and {
+        "is_exposed_nearby",
+        "is_post",
+        "daily_cups",
+    } <= cols:
+        return f'''```python
+did_rep = evaluate_store_cannibalization_did(
+    {primary_table},
+    treated_col="is_exposed_nearby",
+    period_col="is_post",
+    outcome_col="daily_cups",
+    store_col="store_id",
+)
+ANALYSIS_METRICS = {{
+    "treated_store_count": did_rep.treated_store_count,
+    "control_store_count": did_rep.control_store_count,
+    "naive_before_after_diff": did_rep.naive_before_after_diff,
+    "did_causal_effect_cups": did_rep.did_causal_effect,
+    "cannibalization_rate_pct": did_rep.cannibalization_rate_pct,
+    "ols_p_value": did_rep.ols_p_value,
+    "ci_95_low": did_rep.ci_95_low,
+    "ci_95_high": did_rep.ci_95_high,
+    "is_statistically_significant": int(did_rep.is_statistically_significant),
+}}
+print("=== Store Cannibalization DID (Difference-in-Differences) Result ===")
+print(
+    f"Treated Pre->Post: {{did_rep.treated_pre_mean}} -> {{did_rep.treated_post_mean}} | "
+    f"Control Pre->Post: {{did_rep.control_pre_mean}} -> {{did_rep.control_post_mean}}\\n"
+    f"Naive Diff={{did_rep.naive_before_after_diff}} cups/day | "
+    f"True DID Causal Effect={{did_rep.did_causal_effect}} cups/day ({{did_rep.cannibalization_rate_pct}}%)\\n"
+    f"HC1 SE={{did_rep.ols_std_error}} | p-value={{did_rep.ols_p_value}} | "
+    f"95% CI=[{{did_rep.ci_95_low}}, {{did_rep.ci_95_high}}]"
+)
+```'''
+
+    if plan.industry_domain == "causal_ab_experiment_did" and {
+        "variant",
+        "net_order_value",
+    } <= cols:
+        return f'''```python
+ctrl_df = {primary_table}[{primary_table}["variant"] == "control"]
+trt_df = {primary_table}[{primary_table}["variant"] == "treatment"]
+cont_rep = run_ab_test_continuous(ctrl_df["net_order_value"], trt_df["net_order_value"], seed=42)
+ANALYSIS_METRICS = {{
+    "control_mean": cont_rep.control_mean,
+    "treatment_mean": cont_rep.treatment_mean,
+    "relative_lift_pct": cont_rep.relative_lift_pct,
+    "selected_test": cont_rep.selected_test_name,
+    "p_value": cont_rep.p_value,
+    "observed_power": cont_rep.observed_power,
+    "is_statistically_significant": int(cont_rep.is_statistically_significant),
+}}
+if "converted" in {primary_table}.columns:
+    prop_rep = run_ab_test_proportion(
+        control_conversions=int(ctrl_df["converted"].sum()),
+        control_total=int(len(ctrl_df)),
+        treatment_conversions=int(trt_df["converted"].sum()),
+        treatment_total=int(len(trt_df)),
+    )
+    ANALYSIS_METRICS["conversion_lift_pct_pts"] = prop_rep.absolute_lift_pct_pts
+    ANALYSIS_METRICS["conversion_p_value"] = prop_rep.p_value
+print("=== Rigorous A/B Test Causal Summary ===")
+print(
+    f"Test Selected: {{cont_rep.selected_test_name}} (Shapiro={{cont_rep.shapiro_normality_passed}}, Levene={{cont_rep.levene_equal_variance_passed}})\\n"
+    f"Control={{cont_rep.control_mean}} vs Treatment={{cont_rep.treatment_mean}} (Lift={{cont_rep.relative_lift_pct}}%, p={{cont_rep.p_value}}, Power={{cont_rep.observed_power}})\\n"
+    f"Bootstrap 95% CI=[{{cont_rep.bootstrap_ci_95_low}}, {{cont_rep.bootstrap_ci_95_high}}]"
+)
+```'''
+
+    if plan.industry_domain == "customer_lifecycle_growth" and {
+        "member_id_sha256",
+        "order_date",
+        "net_amount",
+    } <= cols:
+        return f'''```python
+cohort_rep = compute_cohort_retention_and_ltv(
+    {primary_table},
+    customer_col="member_id_sha256",
+    date_col="order_date",
+    revenue_col="net_amount",
+)
+rfm_rep = compute_rfm_segmentation(
+    {primary_table},
+    customer_col="member_id_sha256",
+    date_col="order_date",
+    revenue_col="net_amount",
+    gross_col="gross_amount" if "gross_amount" in {primary_table}.columns else None,
+)
+pareto_rep = compute_pareto_gini_concentration(
+    {primary_table},
+    entity_col="member_id_sha256",
+    value_col="net_amount",
+)
+gross_total = (
+    round(float({primary_table}["gross_amount"].sum()), 2)
+    if "gross_amount" in {primary_table}.columns
+    else rfm_rep.total_net_revenue
+)
+ANALYSIS_METRICS = {{
+    "cohort_count": cohort_rep.cohort_count,
+    "total_unique_customers": cohort_rep.total_unique_customers,
+    "avg_m1_retention_pct": cohort_rep.avg_period_1_retention_pct,
+    "decay_rate_lambda": cohort_rep.decay_rate_lambda,
+    "observed_m0_arpu": cohort_rep.observed_m0_arpu,
+    "projected_12m_ltv": cohort_rep.projected_12m_ltv,
+    "champion_revenue_share_pct": rfm_rep.champion_revenue_share_pct,
+    "at_risk_high_value_count": rfm_rep.at_risk_high_value_count,
+    "subsidy_sensitive_count": rfm_rep.subsidy_sensitive_count,
+    "top_20_pct_revenue_share_pct": pareto_rep.top_20_pct_entity_value_share_pct,
+    "gini_coefficient": pareto_rep.gini_coefficient,
+    "concentration_risk_level": pareto_rep.concentration_risk_level,
+    "gross_gmv": gross_total,
+    "net_revenue": rfm_rep.total_net_revenue,
+}}
+print("=== Monthly Cohort Retention Matrix (%) ===")
+print(cohort_rep.retention_matrix.astype(object).fillna("-").to_string())
+print("\\n=== RFM Five-Segment Value Summary ===")
+print(rfm_rep.segment_summary.to_string(index=False))
+print(
+    f"\\n=== Pareto & Gini Diagnostic ===\\n"
+    f"Top 20% Share={{pareto_rep.top_20_pct_entity_value_share_pct}}% | "
+    f"Entities for 80% Rev={{pareto_rep.entities_for_80_pct_value_share_pct}}% | "
+    f"Gini={{pareto_rep.gini_coefficient}} | Risk={{pareto_rep.concentration_risk_level}}"
+)
+```'''
+
+    if {"gross_gmv", "return_rate", "ad_spend", "cogs_ratio"} <= cols:
+        return f'''```python
+df_q = duckdb_conn.execute("""
+    SELECT
+        channel,
+        gross_gmv,
+        ROUND(gross_gmv * (1.0 - return_rate), 2) AS net_revenue,
+        ad_spend,
+        ROUND(gross_gmv / NULLIF(ad_spend, 0), 2) AS gross_roas,
+        ROUND((gross_gmv * (1.0 - return_rate)) / NULLIF(ad_spend, 0), 2) AS net_roas,
+        ROUND((gross_gmv * (1.0 - return_rate)) * (1.0 - cogs_ratio) - ad_spend, 2) AS net_profit
+    FROM {primary_table}
+    ORDER BY net_profit DESC
+""").df()
+total_gross = round(float(df_q["gross_gmv"].sum()), 2)
+total_net = round(float(df_q["net_revenue"].sum()), 2)
+total_spend = round(float(df_q["ad_spend"].sum()), 2)
+total_profit = round(float(df_q["net_profit"].sum()), 2)
+top_channel = str(df_q.iloc[0]["channel"])
+ANALYSIS_METRICS = {{
+    "evaluated_channels": int(len(df_q)),
+    "gross_gmv": total_gross,
+    "net_revenue": total_net,
+    "total_ad_spend": total_spend,
+    "overall_net_roas": round(total_net / total_spend, 2),
+    "total_net_contribution_profit": total_profit,
+    "top_profit_channel": top_channel,
+}}
+print(df_q.to_string(index=False))
+```'''
+
+    if {"gross_amount", "net_amount", "quantity", "region", "channel"} <= cols:
+        return f'''```python
+summary_df = duckdb_conn.execute("""
+    SELECT
+        region,
+        COUNT(*) AS clean_order_count,
+        SUM(quantity) AS total_units,
+        ROUND(SUM(gross_amount), 2) AS gross_gmv,
+        ROUND(SUM(net_amount), 2) AS net_revenue,
+        ROUND(AVG(net_amount), 2) AS avg_order_net,
+        SUM(CASE WHEN is_iqr_outlier THEN 1 ELSE 0 END) AS outlier_orders
+    FROM {primary_table}
+    GROUP BY region
+    ORDER BY net_revenue DESC
+""").df()
+
+channel_df = duckdb_conn.execute("""
+    SELECT
+        channel,
+        COUNT(*) AS orders,
+        ROUND(SUM(net_amount), 2) AS net_revenue
+    FROM {primary_table}
+    GROUP BY channel
+    ORDER BY net_revenue DESC
+""").df()
+
+gross_total = round(float(summary_df["gross_gmv"].sum()), 2)
+net_total = round(float(summary_df["net_revenue"].sum()), 2)
+discount_rate_pct = round((1.0 - net_total / gross_total) * 100.0, 2)
+ANALYSIS_METRICS = {{
+    "clean_verified_orders": int(summary_df["clean_order_count"].sum()),
+    "total_units_sold": int(summary_df["total_units"].sum()),
+    "gross_gmv": gross_total,
+    "net_revenue": net_total,
+    "effective_subsidy_rate_pct": discount_rate_pct,
+    "top_revenue_region": str(summary_df.iloc[0]["region"]),
+    "top_revenue_channel": str(channel_df.iloc[0]["channel"]),
+    "flagged_iqr_group_orders": int(summary_df["outlier_orders"].sum()),
+}}
+print("=== Regional Net Revenue Attribution ===")
+print(summary_df.to_string(index=False))
+print("\\n=== Channel Mix Breakdown ===")
+print(channel_df.to_string(index=False))
+```'''
+
+    # Generic cross-industry quantitative profiler via DuckDB + Pandas
+    return f'''```python
+df_target = {primary_table}
+row_cnt = int(len(df_target))
+num_cols = list(df_target.select_dtypes(include="number").columns)
+ANALYSIS_METRICS = {{"verified_row_count": row_cnt, "numeric_column_count": len(num_cols)}}
+for col_name in num_cols[:5]:
+    ANALYSIS_METRICS[f"sum_{{col_name}}"] = round(float(df_target[col_name].sum()), 2)
+    ANALYSIS_METRICS[f"mean_{{col_name}}"] = round(float(df_target[col_name].mean()), 2)
+print(df_target.describe().round(2).to_string())
+```'''
+
+
+class CodeActBusinessAgent:
+    """End-to-end Code-Act Business Analysis Multi-Agent Engine (v0.2.0)."""
+
+    def __init__(
+        self,
+        settings: AgentSettings | None = None,
+        prompt_registry: PromptRegistry | None = None,
+        code_generator: CodeGeneratorFn | None = None,
+    ) -> None:
+        self.settings = settings or AgentSettings()
+        self.prompts = (prompt_registry or PromptRegistry()).load_all()
+        self._custom_code_generator = code_generator
+        self._gemini_client: GeminiInteractionsClient | None = None
+        if self.settings.gemini_api_key and self._custom_code_generator is None:
+            self._gemini_client = GeminiInteractionsClient(self.settings)
+
+    def _generate_analysis_code(
+        self,
+        *,
+        question: str,
+        plan: AnalysisPlan,
+        schemas: dict[str, list[str]],
+        error_feedback: str | None,
+        attempt: int,
+    ) -> str:
+        if self._custom_code_generator is not None:
+            raw = self._custom_code_generator(question, plan, schemas, error_feedback, attempt)
+            return extract_python_code(raw)
+
+        if self._gemini_client is not None:
+            schema_desc = "\n".join(
+                f"- Table `{t}` (also DuckDB view `{t}`): columns={cols}"
+                for t, cols in schemas.items()
+            )
+            retry_block = ""
+            if error_feedback:
+                retry_block = (
+                    f"\n[SELF-HEALING RETRY #{attempt}] Previous code failed with error:\n"
+                    f"{error_feedback}\nFix the root cause and output corrected Python code.\n"
+                )
+            user_prompt = (
+                f"Business Question: {question}\n"
+                f"Detected Industry: {plan.industry_domain}\n"
+                f"Available Clean DataFrames & DuckDB Views:\n{schema_desc}\n"
+                "Requirements:\n"
+                "1. Use `duckdb_conn.execute(...)` and/or Pandas on the pre-loaded table variables.\n"
+                "2. Store all key numerical conclusions in a dict named `ANALYSIS_METRICS`.\n"
+                "3. Print clear summary tables to stdout.\n"
+                "4. Return ONLY a single ```python ... ``` block.\n"
+                f"{retry_block}"
+            )
+            turn = self._gemini_client.interact(
+                prompt=user_prompt,
+                system_instruction=self.prompts["code_analyst"].system_instruction,
+                model=self.settings.gemini_coder_model,
+            )
+            return extract_python_code(turn.output_text)
+
+        raw_fallback = synthesize_deterministic_analysis_code(
+            question, plan, schemas, error_feedback, attempt
+        )
+        return extract_python_code(raw_fallback)
+
+    def _run_critic_audit(
+        self,
+        *,
+        provenance_records: list[DataProvenanceRecord],
+        hygiene_reports: dict[str, DataHygieneReport],
+        code_attempts: list[CodeActAttemptRecord],
+        computed_metrics: dict[str, Any],
+    ) -> CriticAuditReport:
+        checks_passed: list[str] = []
+        issues: list[str] = []
+
+        # 1. Input Zero-PII & Provenance verification
+        zero_pii_ok = all(r.pii_scan_passed for r in provenance_records)
+        if zero_pii_ok:
+            checks_passed.append(
+                f"输入数据血缘与 Zero-PII 扫描通过（共 {len(provenance_records)} 张表）"
+            )
+        else:
+            issues.append("存在未通过 Zero-PII 隐私扫描的数据集")
+
+        # 2. Output stdout & metrics Zero-PII leak check
+        combined_text = "\n".join(a.stdout for a in code_attempts) + "\n" + repr(computed_metrics)
+        for pii_name, pattern in PII_VALUE_PATTERNS:
+            if pattern.search(combined_text):
+                zero_pii_ok = False
+                issues.append(f"输出内容检测到疑似未脱敏隐私模式: {pii_name}")
+
+        if zero_pii_ok:
+            checks_passed.append("沙箱输出与指标字典二次隐私扫描通过（0 敏感明文泄露）")
+
+        # 3. Data hygiene row-accounting closure check
+        hygiene_closed = all(h.accounting_closed for h in hygiene_reports.values())
+        if hygiene_closed:
+            checks_passed.append("数据清洗行数勾稽核验闭合（原始行数 - 剔除异常项 == 净有效行数）")
+        else:
+            issues.append("数据清洗前后行数勾稽不闭合")
+
+        # 4. Sandbox execution & numerical validity check
+        if not code_attempts or not code_attempts[-1].success:
+            issues.append("沙箱代码执行未成功，严禁在无代码执行结果下生成定量结论")
+        else:
+            checks_passed.append(
+                f"沙箱代码执行成功（共执行 {len(code_attempts)} 轮，耗时 {code_attempts[-1].elapsed_ms:.2f} ms）"
+            )
+
+        if not computed_metrics:
+            issues.append("未产出结构化定量指标字典 ANALYSIS_METRICS")
+        else:
+            nan_keys = [
+                k
+                for k, v in computed_metrics.items()
+                if isinstance(v, float) and (math.isnan(v) or math.isinf(v))
+            ]
+            if nan_keys:
+                issues.append(f"定量指标包含非法 NaN/Inf 数值: {nan_keys}")
+            else:
+                checks_passed.append(
+                    f"全部 {len(computed_metrics)} 项定量指标均为有限实测值（零 NaN/Inf）"
+                )
+
+        # 5. Domain revenue reconciliation check
+        if "gross_gmv" in computed_metrics and "net_revenue" in computed_metrics:
+            gross_val = float(computed_metrics["gross_gmv"])
+            net_val = float(computed_metrics["net_revenue"])
+            if gross_val + 1e-6 >= net_val:
+                checks_passed.append(
+                    f"商业营收口径勾稽通过（毛 GMV {gross_val:,.2f} >= 净实收 {net_val:,.2f}）"
+                )
+            else:
+                hygiene_closed = False
+                issues.append(f"净实收 ({net_val}) 异常大于毛 GMV ({gross_val})，口径矛盾")
+
+        verdict = "AUDIT_PASSED" if not issues else "AUDIT_REJECTED"
+        return CriticAuditReport(
+            verdict=verdict,
+            zero_pii_passed=zero_pii_ok,
+            accounting_closed=hygiene_closed and not issues,
+            metrics_verified=len(computed_metrics),
+            checks_passed=checks_passed,
+            issues=issues,
+        )
+
+    def _synthesize_markdown_report(
+        self,
+        *,
+        plan: AnalysisPlan,
+        provenance_records: list[DataProvenanceRecord],
+        hygiene_reports: dict[str, DataHygieneReport],
+        code_attempts: list[CodeActAttemptRecord],
+        computed_metrics: dict[str, Any],
+        audit_report: CriticAuditReport,
+        used_self_healing: bool,
+    ) -> str:
+        lines: list[str] = [
+            f"# 综合性商业分析诊断报告（行业域：`{plan.industry_domain}`）",
+            "",
+            f"> **分析命题**：{plan.question}  ",
+            f"> **质检审计状态**：`{audit_report.verdict}` | **代码自愈触发**：`{'是' if used_self_healing else '否（一次通过）'}`",
+            "",
+            "## 一、 核心执行结论（Executive Summary）",
+        ]
+        for k, v in computed_metrics.items():
+            val_str = f"{v:,.2f}" if isinstance(v, float) else str(v)
+            lines.append(f"- **`{k}`**：`{val_str}`")
+
+        lines.extend(["", "## 二、 MECE 分析假设树（Hypothesis Tree）"])
+        for h in plan.hypotheses:
+            lines.append(f"- {h}")
+
+        lines.extend(
+            [
+                "",
+                "## 三、 自动化数据体检与清洗对账明细（Data Hygiene Reconciliation）",
+                "| 数据表标识 | 原始行数 | 重复主键剔除 | 关键缺失剔除 | 负值异常剔除 | 净有效行数 | 有效留存率 | IQR离群标记 | 勾稽闭合 |",
+                "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+            ]
+        )
+        for t_name, h_rep in hygiene_reports.items():
+            closed_badge = "✅ 闭合" if h_rep.accounting_closed else "❌ 异常"
+            lines.append(
+                f"| `{t_name}` | {h_rep.raw_rows} | {h_rep.duplicate_pk_removed} | "
+                f"{h_rep.null_critical_removed} | {h_rep.negative_anomalies_removed} | "
+                f"**{h_rep.clean_rows}** | {h_rep.retention_rate_pct}% | "
+                f"{h_rep.iqr_outliers_flagged} | {closed_badge} |"
+            )
+
+        if code_attempts and code_attempts[-1].stdout.strip():
+            lines.extend(
+                [
+                    "",
+                    "## 四、 沙箱 SQL/Python 实测归因结果表",
+                    "```text",
+                    code_attempts[-1].stdout.strip(),
+                    "```",
+                ]
+            )
+
+        lines.extend(["", "## 五、 Critic 独立审计与勾稽核验清单"])
+        for chk in audit_report.checks_passed:
+            lines.append(f"- ✅ {chk}")
+        for iss in audit_report.issues:
+            lines.append(f"- ❌ {iss}")
+
+        lines.extend(
+            [
+                "",
+                "## 六、 数据来源、规模、获取方式与 Zero-PII 合规声明",
+                "| 数据集标识 | 行业场景 | 数据来源类别 | 规模 (行列 / 时间窗口 / 内存) | 获取方式 | PII 隐私扫描 |",
+                "| :--- | :--- | :--- | :--- | :--- | :---: |",
+            ]
+        )
+        for rec in provenance_records:
+            pii_badge = "✅ 0 PII (PASS)" if rec.pii_scan_passed else "❌ BLOCKED"
+            lines.append(
+                f"| `{rec.dataset_id}` | {rec.industry_domain} | {rec.source_category} | "
+                f"{rec.row_count}行×{rec.column_count}列 / {rec.time_span} / {rec.memory_bytes}B | "
+                f"`{rec.acquisition_method}` | {pii_badge} |"
+            )
+
+        return "\n".join(lines)
+
+    def analyze(
+        self,
+        *,
+        question: str,
+        tables: list[TableInputSpec],
+    ) -> AgentPipelineResult:
+        """Execute full 5-stage Code-Act analysis pipeline over one or more business tables."""
+        if not tables:
+            raise ValueError("At least one TableInputSpec is required for analysis.")
+
+        provenance_records: list[DataProvenanceRecord] = []
+        hygiene_reports: dict[str, DataHygieneReport] = {}
+        schemas: dict[str, list[str]] = {}
+
+        sandbox = StatefulCodeSandbox()
+        # Pre-bind verified v0.3.0 + v0.4.0 analytics operators into sandbox namespace
+        sandbox.namespace["compute_cohort_retention_and_ltv"] = compute_cohort_retention_and_ltv
+        sandbox.namespace["compute_rfm_segmentation"] = compute_rfm_segmentation
+        sandbox.namespace["compute_pareto_gini_concentration"] = compute_pareto_gini_concentration
+        sandbox.namespace["run_ab_test_continuous"] = run_ab_test_continuous
+        sandbox.namespace["run_ab_test_proportion"] = run_ab_test_proportion
+        sandbox.namespace["compute_ab_sample_size_mde"] = compute_ab_sample_size_mde
+        sandbox.namespace["compute_price_elasticity"] = compute_price_elasticity
+        sandbox.namespace["evaluate_store_cannibalization_did"] = evaluate_store_cannibalization_did
+        sandbox.namespace["forecast_seasonal_time_series"] = forecast_seasonal_time_series
+        sandbox.namespace["train_lightgbm_demand_with_shap"] = train_lightgbm_demand_with_shap
+        sandbox.namespace["train_churn_prediction_with_shap"] = train_churn_prediction_with_shap
+        sandbox.namespace["analyze_three_statements_and_dupont"] = analyze_three_statements_and_dupont
+        sandbox.namespace["run_monte_carlo_npv_irr"] = run_monte_carlo_npv_irr
+        sandbox.namespace["run_adtributor_root_cause"] = run_adtributor_root_cause
+        try:
+            # Stage 0 & Stage 1a: Zero-PII ingestion + Automated Data Hygiene + DuckDB registration
+            for spec in tables:
+                raw_df, prov = load_compliant_business_table(
+                    spec.source,
+                    dataset_id=spec.table_name,
+                    industry_domain=spec.industry_domain,
+                    source_category=spec.source_category,
+                    source_description=spec.source_description,
+                    time_span=spec.time_span,
+                    acquisition_method=spec.acquisition_method,
+                )
+                provenance_records.append(prov)
+
+                clean_df, hygiene = profile_and_clean_dataset(
+                    raw_df,
+                    dataset_id=spec.table_name,
+                    primary_key=spec.primary_key,
+                    critical_not_null_cols=spec.critical_not_null_cols,
+                    non_negative_cols=spec.non_negative_cols,
+                    date_cols=spec.date_cols,
+                    iqr_outlier_cols=spec.iqr_outlier_cols,
+                )
+                hygiene_reports[spec.table_name] = hygiene
+                schemas[spec.table_name] = [str(c) for c in clean_df.columns]
+
+                sandbox.namespace[f"{spec.table_name}_raw"] = raw_df
+                sandbox.namespace[spec.table_name] = clean_df
+                sandbox.duckdb_conn.register(spec.table_name, clean_df)
+
+            # Stage 1b: Lead Planner / Orchestrator
+            industry = classify_industry_domain(question, schemas)
+            plan = AnalysisPlan(
+                question=question,
+                industry_domain=industry,
+                hypotheses=build_default_mece_hypotheses(industry),
+                target_tables=[t.table_name for t in tables],
+            )
+
+            # Stage 2: Code-Act Generation & Self-Healing Sandbox Execution Loop
+            code_attempts: list[CodeActAttemptRecord] = []
+            error_feedback: str | None = None
+
+            for attempt_idx in range(1, self.settings.max_code_retries + 1):
+                code = self._generate_analysis_code(
+                    question=question,
+                    plan=plan,
+                    schemas=schemas,
+                    error_feedback=error_feedback,
+                    attempt=attempt_idx,
+                )
+                exec_res = sandbox.execute(code)
+                tb_excerpt = (
+                    exec_res.traceback_text[-600:] if exec_res.traceback_text else None
+                )
+                code_attempts.append(
+                    CodeActAttemptRecord(
+                        attempt=attempt_idx,
+                        code=code,
+                        success=exec_res.success,
+                        stdout=exec_res.stdout,
+                        error_type=exec_res.error_type,
+                        traceback_excerpt=tb_excerpt,
+                        elapsed_ms=exec_res.elapsed_ms,
+                    )
+                )
+
+                if exec_res.success:
+                    break
+
+                # Never retry AST security violations — immediately terminate loop
+                if exec_res.error_type == "SandboxSecurityError":
+                    break
+
+                error_feedback = (
+                    f"ErrorType: {exec_res.error_type}\n"
+                    f"Traceback:\n{tb_excerpt}\n"
+                    f"Available Table Columns: {schemas}"
+                )
+
+            raw_metrics = sandbox.namespace.get("ANALYSIS_METRICS", {})
+            computed_metrics = dict(raw_metrics) if isinstance(raw_metrics, dict) else {}
+            used_self_healing = len(code_attempts) > 1 and code_attempts[-1].success
+
+            # Stage 3: Critic & Privacy Auditor
+            audit_report = self._run_critic_audit(
+                provenance_records=provenance_records,
+                hygiene_reports=hygiene_reports,
+                code_attempts=code_attempts,
+                computed_metrics=computed_metrics,
+            )
+
+            # Stage 4: Consulting Report Synthesizer
+            report_md = self._synthesize_markdown_report(
+                plan=plan,
+                provenance_records=provenance_records,
+                hygiene_reports=hygiene_reports,
+                code_attempts=code_attempts,
+                computed_metrics=computed_metrics,
+                audit_report=audit_report,
+                used_self_healing=used_self_healing,
+            )
+
+            return AgentPipelineResult(
+                version="0.6.0",
+                plan=plan,
+                provenance_records=provenance_records,
+                hygiene_reports=hygiene_reports,
+                code_attempts=code_attempts,
+                computed_metrics=computed_metrics,
+                audit_report=audit_report,
+                executive_report_markdown=report_md,
+                used_self_healing=used_self_healing,
+            )
+        finally:
+            sandbox.close()
+
+
+# ============================================================================
+# PART 3: DIRECT STANDALONE EXECUTION ENTRYPOINT (SMOKE SHOWCASE)
+# ============================================================================
+
+def main() -> None:
+    """Demonstrate standalone readiness when executed directly outside the repository."""
+    settings = AgentSettings()
+    registry = PromptRegistry(prompts_dir=Path("./__standalone_embedded_mode__"))
+    prompts = registry.load_all()
+    datasets, provenance = generate_all_synthetic_benchmarks(seed=42)
+
+    print("=" * 84)
+    print(f"Business Analysis Agent (v0.6.0) — Standalone Source & Prompts Ready")
+    print("=" * 84)
+    print(f"Primary Gemini Models : Planner={settings.gemini_planner_model}, Coder={settings.gemini_coder_model}, Fast={settings.gemini_fast_model}")
+    print(f"Loaded Agent Prompts  : {', '.join(prompts.keys())}")
+    print(f"Zero-PII Audited Data : {len(provenance)} synthetic industry datasets ({sum(p.row_count for p in provenance)} total rows)")
+
+    sandbox = StatefulCodeSandbox()
+    try:
+        sandbox.namespace["df_ecom"] = datasets["SYNTH_ECOM_CHANNELS_V1"]
+        sql_res = sandbox.execute(
+            "float(duckdb_conn.execute('SELECT SUM(gross_gmv) FROM df_ecom').fetchone()[0])"
+        )
+        print(f"Stateful DuckDB Check : Total Synthetic E-Commerce Gross GMV = {sql_res.result_repr}")
+    finally:
+        sandbox.close()
+
+    ue = compute_store_unit_economics(
+        daily_cups=480,
+        operating_days=30,
+        list_price_asp=18.0,
+        net_realized_asp=11.5,
+        unit_cogs_per_cup=4.2,
+        unit_packaging_delivery_cost=1.1,
+        monthly_rent=18000.0,
+        monthly_labor=32000.0,
+        monthly_utilities_depreciation=9500.0,
+        initial_capex=350000.0,
+    )
+    saas = compute_saas_arr_metrics(
+        starting_arr=10_000_000.0,
+        new_arr=1_800_000.0,
+        expansion_arr=1_500_000.0,
+        contraction_arr=400_000.0,
+        churned_arr=600_000.0,
+        prior_quarter_sm_spend=2_000_000.0,
+        yoy_revenue_growth_pct=28.5,
+        fcf_margin_pct=16.0,
+    )
+    mfg = compute_manufacturing_cvp_and_ccc(
+        units_sold=50_000,
+        unit_price=120.0,
+        unit_variable_cost=72.0,
+        fixed_overhead=1_440_000.0,
+        avg_inventory=600_000.0,
+        avg_accounts_receivable=750_000.0,
+        avg_accounts_payable=480_000.0,
+    )
+    dcf = compute_dcf_valuation(
+        initial_investment=5_000_000.0,
+        projected_fcfs=[1_100_000.0, 1_350_000.0, 1_600_000.0, 1_850_000.0, 2_100_000.0],
+        wacc=0.10,
+        terminal_growth_rate=0.03,
+    )
+    print(f"[Industry 1 - Chain Retail ] Monthly Op Profit={ue.monthly_operating_profit}, Payback={ue.capex_payback_months}m")
+    print(f"[Industry 3 - SaaS Economy ] Ending ARR={saas.ending_arr:,.0f}, NDR={saas.ndr_pct}%, RuleOf40={saas.rule_of_40_score}")
+    print(f"[Industry 4 - Manufacturing] BreakEven={mfg.breakeven_units:,.0f} units, CCC={mfg.cash_conversion_cycle_days} days")
+    raw_dirty_orders, dirty_prov, _ = generate_dirty_omniretail_benchmark(seed=42)
+    agent = CodeActBusinessAgent(
+        settings=settings,
+        prompt_registry=PromptRegistry(prompts_dir=Path("./__standalone_embedded_mode__")),
+    )
+    pipeline_res = agent.analyze(
+        question="清洗并拆解2026年Q3全渠道门店订单的区域与渠道净实收贡献及折扣补贴率",
+        tables=[
+            TableInputSpec(
+                table_name="orders_q3",
+                source=raw_dirty_orders,
+                industry_domain=dirty_prov.industry_domain,
+                source_category=dirty_prov.source_category,
+                source_description=dirty_prov.source_description,
+                time_span=dirty_prov.time_span,
+                acquisition_method=dirty_prov.acquisition_method,
+                primary_key="order_id",
+                non_negative_cols=("quantity", "gross_amount", "net_amount"),
+                date_cols=("order_date",),
+                iqr_outlier_cols=("net_amount",),
+            )
+        ],
+    )
+    hyg = pipeline_res.hygiene_reports["orders_q3"]
+    print(
+        f"[v0.2.0 Code-Act Pipeline ] DirtyRows={hyg.raw_rows} -> CleanRows={hyg.clean_rows} "
+        f"(Dup={hyg.duplicate_pk_removed}, NullDate={hyg.null_critical_removed}, Neg={hyg.negative_anomalies_removed}) "
+        f"| Verdict={pipeline_res.audit_report.verdict}"
+    )
+    print(f"[v0.2.0 Extracted Metrics ] {pipeline_res.computed_metrics}")
+
+    df_lcy, lcy_prov = generate_customer_lifecycle_benchmark(seed=42)
+    lcy_res = agent.analyze(
+        question="对6个月会员流水做Cohort留存、12个月LTV预测、RFM分群与帕累托基尼集中度诊断",
+        tables=[
+            TableInputSpec(
+                table_name="member_orders",
+                source=df_lcy,
+                industry_domain=lcy_prov.industry_domain,
+                source_category=lcy_prov.source_category,
+                source_description=lcy_prov.source_description,
+                time_span=lcy_prov.time_span,
+                acquisition_method=lcy_prov.acquisition_method,
+                primary_key="order_id",
+                non_negative_cols=("gross_amount", "net_amount"),
+                date_cols=("order_date",),
+            )
+        ],
+    )
+    print(
+        f"[v0.3.0 Lifecycle Engine  ] Cohorts={lcy_res.computed_metrics['cohort_count']}, "
+        f"M1Retention={lcy_res.computed_metrics['avg_m1_retention_pct']}%, "
+        f"12M_LTV={lcy_res.computed_metrics['projected_12m_ltv']}, "
+        f"Top20%RevShare={lcy_res.computed_metrics['top_20_pct_revenue_share_pct']}%, "
+        f"Gini={lcy_res.computed_metrics['gini_coefficient']} | Verdict={lcy_res.audit_report.verdict}"
+    )
+
+    causal_ds, causal_provs = generate_causal_ab_and_did_benchmarks(seed=42)
+    did_res = agent.analyze(
+        question="使用双重差分DID评估500米内新开姐妹店对存量老店日杯量的因果分流率",
+        tables=[
+            TableInputSpec(
+                table_name="store_did_panel",
+                source=causal_ds["SYNTH_STORE_DID_PANEL_V4"],
+                industry_domain=causal_provs[1].industry_domain,
+                source_category=causal_provs[1].source_category,
+                source_description=causal_provs[1].source_description,
+                time_span=causal_provs[1].time_span,
+                acquisition_method=causal_provs[1].acquisition_method,
+                non_negative_cols=("daily_cups", "daily_net_revenue"),
+            )
+        ],
+    )
+    print(
+        f"[v0.4.0 Causal DID Engine ] NaiveDiff={did_res.computed_metrics['naive_before_after_diff']} cups -> "
+        f"TrueDID={did_res.computed_metrics['did_causal_effect_cups']} cups "
+        f"({did_res.computed_metrics['cannibalization_rate_pct']}%, p={did_res.computed_metrics['ols_p_value']}) "
+        f"| Verdict={did_res.audit_report.verdict}"
+    )
+
+    fc_ds, fc_provs = generate_forecasting_and_churn_benchmarks(seed=42)
+    fc_res = agent.analyze(
+        question="预测未来14天门店日度杯量并用LightGBM+SHAP拆解天气与促销的驱动贡献",
+        tables=[
+            TableInputSpec(
+                table_name="daily_demand",
+                source=fc_ds["SYNTH_DAILY_DEMAND_V5"],
+                industry_domain=fc_provs[0].industry_domain,
+                source_category=fc_provs[0].source_category,
+                source_description=fc_provs[0].source_description,
+                time_span=fc_provs[0].time_span,
+                acquisition_method=fc_provs[0].acquisition_method,
+                primary_key="order_date",
+                non_negative_cols=("daily_cups", "rain_mm", "promo_discount_pct"),
+                date_cols=("order_date",),
+            )
+        ],
+    )
+    print(
+        f"[v0.5.0 Forecast + SHAP   ] 14D_Total={fc_res.computed_metrics['forecast_14d_total_cups']:,.1f} cups "
+        f"(SARIMAX MAPE={fc_res.computed_metrics['ts_backtest_mape_pct']}%, LGBM R2={fc_res.computed_metrics['lgb_test_r2']}, "
+        f"TopPos={fc_res.computed_metrics['shap_top_positive_driver']}, TopNeg={fc_res.computed_metrics['shap_top_negative_driver']}) "
+        f"| Verdict={fc_res.audit_report.verdict}"
+    )
+
+    mc_rep = run_monte_carlo_npv_irr(
+        capex_mean=3_500_000.0,
+        capex_std=350_000.0,
+        year1_rev_mean=2_600_000.0,
+        year1_rev_std=380_000.0,
+        growth_mean=0.14,
+        growth_std=0.06,
+        fcf_margin_mean=0.22,
+        fcf_margin_std=0.045,
+        n_simulations=10_000,
+        seed=42,
+    )
+    cube_df, cube_prov = generate_root_cause_anomaly_benchmark(seed=42)
+    rca_res = agent.analyze(
+        question="使用Adtributor算法对多维营收异动进行根因自动下钻",
+        tables=[
+            TableInputSpec(
+                table_name="anomaly_cube",
+                source=cube_df,
+                industry_domain=cube_prov.industry_domain,
+                source_category=cube_prov.source_category,
+                source_description=cube_prov.source_description,
+                time_span=cube_prov.time_span,
+                acquisition_method=cube_prov.acquisition_method,
+                non_negative_cols=("baseline_revenue", "actual_revenue"),
+            )
+        ],
+    )
+    print(
+        f"[v0.6.0 Risk & Adtributor ] MC10k P(NPV>0)={mc_rep.prob_npv_positive_pct}%, "
+        f"P50_NPV={mc_rep.p50_npv:,.0f} | Culprit={rca_res.computed_metrics['top_interaction_culprit']} "
+        f"(EP={rca_res.computed_metrics['top_interaction_explanatory_power_pct']}%) | Verdict={rca_res.audit_report.verdict}"
+    )
+    print("=" * 84)
+
+
+if __name__ == "__main__":
+    main()
