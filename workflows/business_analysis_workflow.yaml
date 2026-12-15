@@ -5,8 +5,8 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "0.2.0"
-updated_at: "2026-12-12"
+version: "0.3.0"
+updated_at: "2026-12-15"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
 
@@ -41,6 +41,12 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "customer_lifecycle_growth"
+      name: "用户全生命周期、同期群留存、RFM 分群与帕累托集中度诊断 (v0.3.0)"
+      core_operators:
+        - "compute_cohort_retention_and_ltv"
+        - "compute_rfm_segmentation"
+        - "compute_pareto_gini_concentration"
     - id: "chain_retail_fb"
       name: "连锁新零售、餐饮与大消费（如瑞幸咖啡、连锁商超、快消品牌）"
       core_operators: ["compute_store_unit_economics", "compute_sssg_decomposition"]

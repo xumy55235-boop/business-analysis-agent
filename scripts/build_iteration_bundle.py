@@ -47,6 +47,7 @@ MODULE_ORDER = [
     "src/ba_agent/sandbox/executor.py",
     "src/ba_agent/domain/chain_retail.py",
     "src/ba_agent/domain/multi_industry.py",
+    "src/ba_agent/analytics/customer_lifecycle.py",
     "src/ba_agent/eda/data_hygiene.py",
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
@@ -271,6 +272,32 @@ def main() -> None:
         f"| Verdict={{pipeline_res.audit_report.verdict}}"
     )
     print(f"[v0.2.0 Extracted Metrics ] {{pipeline_res.computed_metrics}}")
+
+    df_lcy, lcy_prov = generate_customer_lifecycle_benchmark(seed=42)
+    lcy_res = agent.analyze(
+        question="对6个月会员流水做Cohort留存、12个月LTV预测、RFM分群与帕累托基尼集中度诊断",
+        tables=[
+            TableInputSpec(
+                table_name="member_orders",
+                source=df_lcy,
+                industry_domain=lcy_prov.industry_domain,
+                source_category=lcy_prov.source_category,
+                source_description=lcy_prov.source_description,
+                time_span=lcy_prov.time_span,
+                acquisition_method=lcy_prov.acquisition_method,
+                primary_key="order_id",
+                non_negative_cols=("gross_amount", "net_amount"),
+                date_cols=("order_date",),
+            )
+        ],
+    )
+    print(
+        f"[v0.3.0 Lifecycle Engine  ] Cohorts={{lcy_res.computed_metrics['cohort_count']}}, "
+        f"M1Retention={{lcy_res.computed_metrics['avg_m1_retention_pct']}}%, "
+        f"12M_LTV={{lcy_res.computed_metrics['projected_12m_ltv']}}, "
+        f"Top20%RevShare={{lcy_res.computed_metrics['top_20_pct_revenue_share_pct']}}%, "
+        f"Gini={{lcy_res.computed_metrics['gini_coefficient']}} | Verdict={{lcy_res.audit_report.verdict}}"
+    )
     print("=" * 84)
 
 
@@ -406,6 +433,30 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v0.2.0五阶段端到端诊断与金字塔报告",
                 "端到端运行五阶段 Code-Act 商业分析流水线，核验定量指标、Critic 审计通过与完整 Markdown 报告",
                 lambda: _verify_tc16(mod),
+            ),
+            (
+                "TC-LCY-017",
+                "v0.3.0同期群Cohort留存与12个月LTV拟合",
+                "校验 6 个获客月度同期群留存矩阵（Period 0 == 100%）、指数衰减率 lambda 与 12 个月预测 LTV",
+                lambda: _verify_tc17(mod),
+            ),
+            (
+                "TC-LCY-018",
+                "v0.3.0 RFM五维分群与客户/营收闭合",
+                "核验 600 名脱敏会员 RFM 五维分层、高净值核心客/高价值沉睡预警客/羊毛客识别与总营收勾稽闭合",
+                lambda: _verify_tc18(mod),
+            ),
+            (
+                "TC-LCY-019",
+                "v0.3.0帕累托(80/20)与基尼系数诊断",
+                "核验偏态消费分布的 Top 20% 营收占比与基尼系数，以及绝对均匀分布边界下 Gini == 0.0 精度",
+                lambda: _verify_tc19(mod),
+            ),
+            (
+                "TC-LCY-020",
+                "v0.3.0生命周期Code-Act全链路端到端分析",
+                "通过五阶段 Code-Act 智能体自动识别生命周期命题，在沙箱执行 Cohort+RFM+Pareto 并通过 Critic 审计",
+                lambda: _verify_tc20(mod),
             ),
         ]
 
@@ -701,6 +752,64 @@ def _verify_tc16(mod: Any) -> str:
     return f"五阶段闭环通过，净实收={res.computed_metrics['net_revenue']:,.2f}元，补贴率={res.computed_metrics['effective_subsidy_rate_pct']}%"
 
 
+def _verify_tc17(mod: Any) -> str:
+    df_lcy, prov = mod.generate_customer_lifecycle_benchmark(seed=42)
+    assert prov.pii_scan_passed is True
+    rep = mod.compute_cohort_retention_and_ltv(df_lcy)
+    assert rep.cohort_count == 6 and rep.total_unique_customers == 600
+    assert all(v == 100.0 for v in rep.retention_matrix[0].dropna().tolist())
+    assert rep.projected_12m_ltv > rep.observed_m0_arpu
+    return f"6个同期群，次月留存={rep.avg_period_1_retention_pct}%，衰减率λ={rep.decay_rate_lambda}，12M预测LTV={rep.projected_12m_ltv}元"
+
+
+def _verify_tc18(mod: Any) -> str:
+    df_lcy, _ = mod.generate_customer_lifecycle_benchmark(seed=42)
+    rep = mod.compute_rfm_segmentation(df_lcy)
+    assert rep.accounting_closed and rep.total_customers == 600
+    assert rep.champion_revenue_share_pct > rep.champion_customer_share_pct
+    return f"600人五维分层闭合：核心客营收占比={rep.champion_revenue_share_pct}%，高价值沉睡预警={rep.at_risk_high_value_count}人，羊毛客={rep.subsidy_sensitive_count}人"
+
+
+def _verify_tc19(mod: Any) -> str:
+    import pandas as pd
+
+    df_lcy, _ = mod.generate_customer_lifecycle_benchmark(seed=42)
+    skew = mod.compute_pareto_gini_concentration(df_lcy, entity_col="member_id_sha256", value_col="net_amount")
+    uni = mod.compute_pareto_gini_concentration(
+        pd.DataFrame({"sku": [f"S{i}" for i in range(100)], "v": [10.0] * 100}),
+        entity_col="sku",
+        value_col="v",
+    )
+    assert skew.gini_coefficient > 0.35 and uni.gini_coefficient == 0.0 and uni.top_20_pct_entity_value_share_pct == 20.0
+    return f"偏态Top20%营收占比={skew.top_20_pct_entity_value_share_pct}% (Gini={skew.gini_coefficient})；均匀边界Gini=0.0精确"
+
+
+def _verify_tc20(mod: Any) -> str:
+    df_lcy, prov = mod.generate_customer_lifecycle_benchmark(seed=42)
+    agent = mod.CodeActBusinessAgent(
+        prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__"))
+    )
+    res = agent.analyze(
+        question="请对会员流水执行同期群Cohort留存、LTV预测、RFM分群与帕累托基尼诊断",
+        tables=[
+            mod.TableInputSpec(
+                table_name="member_orders",
+                source=df_lcy,
+                industry_domain=prov.industry_domain,
+                source_category=prov.source_category,
+                source_description=prov.source_description,
+                time_span=prov.time_span,
+                acquisition_method=prov.acquisition_method,
+                primary_key="order_id",
+                non_negative_cols=("gross_amount", "net_amount"),
+                date_cols=("order_date",),
+            )
+        ],
+    )
+    assert res.audit_report.verdict == "AUDIT_PASSED" and res.plan.industry_domain == "customer_lifecycle_growth"
+    return f"端到端通过(AUDIT_PASSED)，次月留存={res.computed_metrics['avg_m1_retention_pct']}%，Gini={res.computed_metrics['gini_coefficient']}"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -877,14 +986,16 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     # 4. Verify isolated direct run of File 1 outside repository & collect case metrics
     standalone_stdout, case_results = verify_isolated_standalone_py(py_file)
 
-    # 5. Collect Data Provenance Records (including v0.2.0 1,200-row dirty orders benchmark)
+    # 5. Collect Data Provenance Records (including v0.2.0 dirty orders & v0.3.0 customer lifecycle benchmark)
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
+    from ba_agent.analytics.customer_lifecycle import generate_customer_lifecycle_benchmark
     from ba_agent.domain.multi_industry import generate_all_synthetic_benchmarks
     from ba_agent.eda.data_hygiene import generate_dirty_omniretail_benchmark
 
     _, prov_records = generate_all_synthetic_benchmarks(seed=42)
     _, dirty_prov, _ = generate_dirty_omniretail_benchmark(seed=42)
-    prov_records = [*prov_records, dirty_prov]
+    _, lcy_prov = generate_customer_lifecycle_benchmark(seed=42)
+    prov_records = [*prov_records, dirty_prov, lcy_prov]
 
     # 6. Generate File 2: `test_cases_and_records_<version>.docx` (Microsoft Word)
     now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -989,14 +1100,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v0.2.0")
+    parser.add_argument("--version", default="v0.3.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="第一版核心迭代(Phase 1)：实现多格式自动化数据探查与脏数据清洗对账引擎、五阶段Code-Act沙箱代码执行与报错自愈循环、Critic勾稽防泄漏审计及金字塔诊断报告生成",
+        default="第1周首版迭代(v0.3.0)：上线同期群留存矩阵Cohort、指数衰减12个月LTV拟合、RFM五维客户价值智能分群与帕累托80/20基尼系数集中度诊断引擎，并集成至Code-Act沙箱流水线",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

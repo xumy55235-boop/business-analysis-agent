@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v0.2.0",
-    [string]$Summary = "第一版核心迭代(Phase 1)：实现多格式自动化数据探查与脏数据清洗对账引擎、五阶段Code-Act沙箱代码执行与报错自愈循环、Critic勾稽防泄漏审计及金字塔诊断报告生成"
+    [string]$Version = "v0.3.0",
+    [string]$Summary = "第1周首版迭代(v0.3.0)：上线同期群留存矩阵Cohort、指数衰减12个月LTV拟合、RFM五维客户价值智能分群与帕累托80/20基尼系数集中度诊断引擎，并集成至Code-Act沙箱流水线"
 )
 
 $ErrorActionPreference = "Stop"

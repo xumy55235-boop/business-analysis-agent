@@ -17,6 +17,11 @@ from typing import Any
 
 import pandas as pd
 
+from ba_agent.analytics.customer_lifecycle import (
+    compute_cohort_retention_and_ltv,
+    compute_pareto_gini_concentration,
+    compute_rfm_segmentation,
+)
 from ba_agent.compliance.privacy_guard import (
     PII_VALUE_PATTERNS,
     DataProvenanceRecord,
@@ -117,10 +122,14 @@ def extract_python_code(raw_response: str) -> str:
 
 
 def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> str:
-    """Classify business problem into one of the five core industry domains."""
+    """Classify business problem into one of the core industry/analytical domains."""
     all_cols = {c.lower() for cols in schemas.values() for c in cols}
     q_lower = question.lower()
 
+    if any(
+        k in q_lower for k in ("留存", "同期群", "cohort", "rfm", "ltv", "生命周期", "帕累托", "基尼", "沉睡", "复购")
+    ):
+        return "customer_lifecycle_growth"
     if {"cups_curr", "tenure_months"} <= all_cols or any(
         k in q_lower for k in ("门店", "杯量", "同店", "sssg", "零售", "store")
     ):
@@ -143,6 +152,11 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
 def build_default_mece_hypotheses(industry: str) -> list[str]:
     """Generate structured MECE analytical hypotheses tailored to the detected industry."""
     mapping = {
+        "customer_lifecycle_growth": [
+            "H1 (同期群留存与衰减): 各获客月度 Cohort 的次月/三月留存衰减速度(lambda)与 12 个月预测累计 LTV 是否覆盖获客成本？",
+            "H2 (RFM 价值分层与预警): 高净值核心客(Champions)贡献了多大营收占比？存在多少高价值沉睡预警客(At-Risk)与高补贴低毛利羊毛客？",
+            "H3 (帕累托与基尼风险): 头部 20% 客户的营收占比与基尼系数是否显示出过度依赖少数大客的集中度风险？",
+        ],
         "chain_retail_fb": [
             "H1 (数据质量与口径): 原始流水是否存在重复单、异常负金额废单或未满12个月新店混入同店口径？",
             "H2 (量价与区域归因): 核心营收与毛利波动是由单店杯量/单量变化驱动，还是由折扣补贴导致的实收ASP下滑驱动？",
@@ -177,6 +191,63 @@ def synthesize_deterministic_analysis_code(
     _ = (question, error_feedback, attempt)
     primary_table = plan.target_tables[0]
     cols = set(schemas[primary_table])
+
+    if plan.industry_domain == "customer_lifecycle_growth" and {
+        "member_id_sha256",
+        "order_date",
+        "net_amount",
+    } <= cols:
+        return f'''```python
+cohort_rep = compute_cohort_retention_and_ltv(
+    {primary_table},
+    customer_col="member_id_sha256",
+    date_col="order_date",
+    revenue_col="net_amount",
+)
+rfm_rep = compute_rfm_segmentation(
+    {primary_table},
+    customer_col="member_id_sha256",
+    date_col="order_date",
+    revenue_col="net_amount",
+    gross_col="gross_amount" if "gross_amount" in {primary_table}.columns else None,
+)
+pareto_rep = compute_pareto_gini_concentration(
+    {primary_table},
+    entity_col="member_id_sha256",
+    value_col="net_amount",
+)
+gross_total = (
+    round(float({primary_table}["gross_amount"].sum()), 2)
+    if "gross_amount" in {primary_table}.columns
+    else rfm_rep.total_net_revenue
+)
+ANALYSIS_METRICS = {{
+    "cohort_count": cohort_rep.cohort_count,
+    "total_unique_customers": cohort_rep.total_unique_customers,
+    "avg_m1_retention_pct": cohort_rep.avg_period_1_retention_pct,
+    "decay_rate_lambda": cohort_rep.decay_rate_lambda,
+    "observed_m0_arpu": cohort_rep.observed_m0_arpu,
+    "projected_12m_ltv": cohort_rep.projected_12m_ltv,
+    "champion_revenue_share_pct": rfm_rep.champion_revenue_share_pct,
+    "at_risk_high_value_count": rfm_rep.at_risk_high_value_count,
+    "subsidy_sensitive_count": rfm_rep.subsidy_sensitive_count,
+    "top_20_pct_revenue_share_pct": pareto_rep.top_20_pct_entity_value_share_pct,
+    "gini_coefficient": pareto_rep.gini_coefficient,
+    "concentration_risk_level": pareto_rep.concentration_risk_level,
+    "gross_gmv": gross_total,
+    "net_revenue": rfm_rep.total_net_revenue,
+}}
+print("=== Monthly Cohort Retention Matrix (%) ===")
+print(cohort_rep.retention_matrix.fillna("-").to_string())
+print("\\n=== RFM Five-Segment Value Summary ===")
+print(rfm_rep.segment_summary.to_string(index=False))
+print(
+    f"\\n=== Pareto & Gini Diagnostic ===\\n"
+    f"Top 20% Share={{pareto_rep.top_20_pct_entity_value_share_pct}}% | "
+    f"Entities for 80% Rev={{pareto_rep.entities_for_80_pct_value_share_pct}}% | "
+    f"Gini={{pareto_rep.gini_coefficient}} | Risk={{pareto_rep.concentration_risk_level}}"
+)
+```'''
 
     if {"gross_gmv", "return_rate", "ad_spend", "cogs_ratio"} <= cols:
         return f'''```python
@@ -506,6 +577,10 @@ class CodeActBusinessAgent:
         schemas: dict[str, list[str]] = {}
 
         sandbox = StatefulCodeSandbox()
+        # Pre-bind verified v0.3.0 analytics operators into sandbox namespace
+        sandbox.namespace["compute_cohort_retention_and_ltv"] = compute_cohort_retention_and_ltv
+        sandbox.namespace["compute_rfm_segmentation"] = compute_rfm_segmentation
+        sandbox.namespace["compute_pareto_gini_concentration"] = compute_pareto_gini_concentration
         try:
             # Stage 0 & Stage 1a: Zero-PII ingestion + Automated Data Hygiene + DuckDB registration
             for spec in tables:
@@ -610,7 +685,7 @@ class CodeActBusinessAgent:
             )
 
             return AgentPipelineResult(
-                version="0.2.0",
+                version="0.3.0",
                 plan=plan,
                 provenance_records=provenance_records,
                 hygiene_reports=hygiene_reports,
