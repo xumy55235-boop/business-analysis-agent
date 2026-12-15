@@ -140,18 +140,19 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
 
     if any(
         k in q_lower
-        for k in ("预测", "forecast", "sarimax", "时间序列", "lightgbm", "shap", "流失预警", "churn", "销量预测")
-    ) or {"promo_discount_pct", "daily_cups"} <= all_cols or "churned_30d" in all_cols:
-        return "forecasting_ml_shap"
+        for k in ("留存", "同期群", "cohort", "rfm", "ltv", "生命周期", "帕累托", "基尼", "沉睡", "复购")
+    ):
+        return "customer_lifecycle_growth"
     if any(
         k in q_lower
         for k in ("a/b", "ab实验", "显著性", "因果", "双重差分", "did", "分流", "cannibalization", "价格弹性")
     ) or {"is_exposed_nearby", "is_post"} <= all_cols or {"variant", "net_order_value"} <= all_cols:
         return "causal_ab_experiment_did"
     if any(
-        k in q_lower for k in ("留存", "同期群", "cohort", "rfm", "ltv", "生命周期", "帕累托", "基尼", "沉睡", "复购")
-    ):
-        return "customer_lifecycle_growth"
+        k in q_lower
+        for k in ("sarimax", "时间序列", "lightgbm", "shap", "流失预警", "churn", "销量预测", "杯量预测")
+    ) or {"promo_discount_pct", "daily_cups"} <= all_cols or "churned_30d" in all_cols:
+        return "forecasting_ml_shap"
     if {"cups_curr", "tenure_months"} <= all_cols or any(
         k in q_lower for k in ("门店", "杯量", "同店", "sssg", "零售", "store")
     ):
@@ -238,7 +239,7 @@ ts_rep = forecast_seasonal_time_series(
     method="sarimax",
 )
 feat_cols = [
-    c for c in ["day_of_week", "is_weekend", "is_holiday", "temperature_c", "rain_mm", "promo_discount_pct"]
+    c for c in ["day_of_week", "is_weekend", "is_holiday", "temperature_c", "rain_mm", "promo_discount_pct", "lag_7d_cups"]
     if c in {primary_table}.columns
 ]
 lgb_rep = train_lightgbm_demand_with_shap(

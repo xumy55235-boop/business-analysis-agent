@@ -48,11 +48,12 @@ def test_tc_ml_027_lightgbm_demand_and_shap_drivers() -> None:
         "temperature_c",
         "rain_mm",
         "promo_discount_pct",
+        "lag_7d_cups",
     ]
     rep = train_lightgbm_demand_with_shap(df_demand, feature_cols=feat_cols, seed=42)
     assert rep.test_r2 > 0.65
     assert rep.test_mape_pct < 8.0
-    assert rep.top_positive_driver in {"promo_discount_pct", "is_weekend", "temperature_c"}
+    assert rep.top_positive_driver in {"promo_discount_pct", "is_weekend", "temperature_c", "lag_7d_cups"}
     assert rep.top_negative_driver == "rain_mm"
     assert abs(float(rep.shap_driver_table["importance_share_pct"].sum()) - 100.0) <= 0.1
 

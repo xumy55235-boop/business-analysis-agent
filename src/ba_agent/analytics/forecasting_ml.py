@@ -343,25 +343,26 @@ def generate_forecasting_and_churn_benchmarks(
     # 1. Daily Store Demand Time Series (180 days: 2026-04-01 to 2026-09-27)
     dates = pd.date_range("2026-04-01", periods=180, freq="D")
     t = np.arange(180, dtype=float)
-    dow = dates.dayofweek.to_numpy()
+    dow = dates.day_of_week.to_numpy()
     is_weekend = (dow >= 5).astype(int)
     is_holiday = np.isin(dates.strftime("%m-%d"), ["05-01", "05-02", "05-03", "06-19", "09-25"]).astype(int)
-    temp_c = np.round(20.0 + 11.0 * np.sin((t / 180.0) * math.pi) + rng.normal(0, 1.8, size=180), 1)
+    temp_c = np.round(22.0 + 7.5 * np.sin((t / 180.0) * math.pi) + rng.normal(0, 2.2, size=180), 1)
     promo_disc = np.round(rng.choice([0.0, 0.10, 0.20, 0.35], p=[0.35, 0.25, 0.25, 0.15], size=180), 2)
-    rain_mm = np.round(np.where(rng.random(180) < 0.25, rng.uniform(5.0, 35.0, size=180), 0.0), 1)
+    rain_mm = np.round(np.where(rng.random(180) < 0.28, rng.uniform(6.0, 38.0, size=180), 0.0), 1)
 
-    # Structural demand equation: trend + weekly seasonality + promo lift + temperature lift - rain drag
+    # Structural demand equation: mild trend + weekly seasonality + promo lift + temperature lift - rain drag
     daily_cups = (
-        420.0
-        + 0.45 * t
-        + 65.0 * is_weekend
-        + 130.0 * is_holiday
-        + 280.0 * promo_disc
-        + 4.5 * (temp_c - 20.0)
-        - 2.4 * rain_mm
-        + rng.normal(0, 14.0, size=180)
+        440.0
+        + 0.12 * t
+        + 68.0 * is_weekend
+        + 120.0 * is_holiday
+        + 290.0 * promo_disc
+        + 4.2 * (temp_c - 22.0)
+        - 2.6 * rain_mm
+        + rng.normal(0, 11.0, size=180)
     )
     daily_cups = np.round(np.clip(daily_cups, 150.0, None), 1)
+    lag_7d = pd.Series(daily_cups).shift(7).bfill().round(1).to_numpy()
 
     df_demand = pd.DataFrame(
         {
@@ -372,6 +373,7 @@ def generate_forecasting_and_churn_benchmarks(
             "temperature_c": temp_c,
             "rain_mm": rain_mm,
             "promo_discount_pct": promo_disc,
+            "lag_7d_cups": lag_7d,
             "daily_cups": daily_cups,
         }
     )

@@ -1007,7 +1007,7 @@ def _verify_tc26(mod: Any) -> str:
 
 def _verify_tc27(mod: Any) -> str:
     ds, _ = mod.generate_forecasting_and_churn_benchmarks(seed=42)
-    feats = ["day_of_week", "is_weekend", "is_holiday", "temperature_c", "rain_mm", "promo_discount_pct"]
+    feats = ["day_of_week", "is_weekend", "is_holiday", "temperature_c", "rain_mm", "promo_discount_pct", "lag_7d_cups"]
     rep = mod.train_lightgbm_demand_with_shap(ds["SYNTH_DAILY_DEMAND_V5"], feature_cols=feats, seed=42)
     assert rep.test_r2 > 0.65 and rep.top_negative_driver == "rain_mm"
     return f"LightGBM R²={rep.test_r2}, MAPE={rep.test_mape_pct}%；SHAP正向Top={rep.top_positive_driver}，负向Top={rep.top_negative_driver}"
