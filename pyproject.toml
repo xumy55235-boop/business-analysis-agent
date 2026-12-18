@@ -1,6 +1,6 @@
 [project]
 name = "business-analysis-agent"
-version = "0.6.0"
+version = "0.8.0"
 description = "Gemini 4 Code-Act Comprehensive Multi-Industry Business Analysis Agent with Zero-PII Compliance"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -38,6 +38,7 @@ dependencies = [
     "jinja2>=3.1.4",
     "python-pptx>=1.0.0",
     "python-docx>=1.1.2",
+    "pypdf>=5.0.0",
     "markdown>=3.6",
     "playwright>=1.46.0",
     "fastapi>=0.112.0",

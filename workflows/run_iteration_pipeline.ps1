@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v0.6.0",
-    [string]$Summary = "第1周第4版迭代(v0.6.0)：上线财务三表恒等勾稽与五因子杜邦ROE树状拆解、10,000次向量化蒙特卡洛NPV/IRR风险与Spearman敏感性模拟及Adtributor多维异动根因自动下钻引擎"
+    [string]$Version = "v0.8.0",
+    [string]$Summary = "第1周第5版迭代(v0.8.0)：上线双模式Tavily联网情报与公开财报同行对标网关、支持MD/TXT/DOCX/PDF的中英双语Hybrid RAG(Okapi BM25+TF-IDF+RRF)、TAM/SAM/SOM市场空间测算及强制URL/#chunk-出处锚定审计引擎"
 )
 
 $ErrorActionPreference = "Stop"

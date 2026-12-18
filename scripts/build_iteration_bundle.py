@@ -52,6 +52,7 @@ MODULE_ORDER = [
     "src/ba_agent/analytics/forecasting_ml.py",
     "src/ba_agent/analytics/finance_risk_rootcause.py",
     "src/ba_agent/eda/data_hygiene.py",
+    "src/ba_agent/intel/market_rag.py",
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
 ]
@@ -126,11 +127,13 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import time",
         "import traceback",
         "import warnings",
+        "from collections import Counter",
         "from collections.abc import Callable",
         "from dataclasses import dataclass",
         "from pathlib import Path",
         "from typing import Any",
         "",
+        "import docx",
         "import duckdb",
         "import lightgbm as lgb",
         "import numpy as np",
@@ -172,9 +175,9 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         filtered_lines: list[str] = []
         for line in body.splitlines():
             if re.match(
-                r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|re|time|traceback|warnings|duckdb|shap|yaml)"
+                r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|re|time|traceback|warnings|docx|duckdb|shap|yaml)"
                 r"|import\s+lightgbm\s+as\s+lgb|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+statsmodels\.api\s+as\s+sm"
-                r"|from\s+(?:collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels)\b)",
+                r"|from\s+(?:collections|collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels)\b)",
                 line.strip(),
             ):
                 continue
@@ -391,6 +394,29 @@ def main() -> None:
         f"[v0.6.0 Risk & Adtributor ] MC10k P(NPV>0)={{mc_rep.prob_npv_positive_pct}}%, "
         f"P50_NPV={{mc_rep.p50_npv:,.0f}} | Culprit={{rca_res.computed_metrics['top_interaction_culprit']}} "
         f"(EP={{rca_res.computed_metrics['top_interaction_explanatory_power_pct']}}%) | Verdict={{rca_res.audit_report.verdict}}"
+    )
+
+    peers_df, peers_prov, _ = generate_market_intel_benchmarks()
+    rag_res = agent.analyze(
+        question="对现制饮品同行进行财报对标、TAM/SAM/SOM市场空间测算并检索研报知识库给出溯源引用",
+        tables=[
+            TableInputSpec(
+                table_name="peer_filings",
+                source=peers_df,
+                industry_domain=peers_prov.industry_domain,
+                source_category=peers_prov.source_category,
+                source_description=peers_prov.source_description,
+                time_span=peers_prov.time_span,
+                acquisition_method=peers_prov.acquisition_method,
+                primary_key="ticker",
+                non_negative_cols=("store_count", "annual_revenue_bn"),
+            )
+        ],
+    )
+    print(
+        f"[v0.8.0 Intel & Hybrid RAG] TopROE={{rag_res.computed_metrics['top_roe_peer']}} ({{rag_res.computed_metrics['top_roe_pct']}}%), "
+        f"TAM={{rag_res.computed_metrics['tam_rmb_bn']}}B -> SOM={{rag_res.computed_metrics['som_rmb_bn']}}B RMB, "
+        f"VerifiedCitations={{rag_res.computed_metrics['verified_citation_count']}} | Verdict={{rag_res.audit_report.verdict}}"
     )
     print("=" * 84)
 
@@ -635,6 +661,30 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v0.6.0多维根因下钻Code-Act端到端审计",
                 "通过五阶段 Code-Act 流水线自动执行 Adtributor 多维下钻并通过 Critic 审计",
                 lambda: _verify_tc34(mod),
+            ),
+            (
+                "TC-RAG-035",
+                "v0.8.0中英双语Hybrid RAG与PII文档阻断",
+                "校验 BM25+TF-IDF+RRF 双语研报检索精确命中，且含明文手机号文档入库即硬阻断",
+                lambda: _verify_tc35(mod),
+            ),
+            (
+                "TC-RAG-036",
+                "v0.8.0多格式MD/TXT/DOCX研报解析检索",
+                "验证跨 MD/TXT/原生 Word (.docx) 文档入库分块与 `#chunk-N` 锚点精确跨文件检索",
+                lambda: _verify_tc36(mod, Path(tmp_dir)),
+            ),
+            (
+                "TC-RAG-037",
+                "v0.8.0同行财报、TAM/SAM/SOM与引用审计",
+                "校验 5 家同行财报快照、TAM->SAM->SOM 严格层级及伪造无锚点引用拦截",
+                lambda: _verify_tc37(mod),
+            ),
+            (
+                "TC-RAG-038",
+                "v0.8.0市场情报与RAG Code-Act端到端审计",
+                "通过五阶段 Code-Act 流水线联合执行同行对标、市场空间测算与 Hybrid RAG 溯源引用",
+                lambda: _verify_tc38(mod),
             ),
         ]
 
@@ -1178,6 +1228,80 @@ def _verify_tc34(mod: Any) -> str:
     return f"Code-Act根因下钻闭环通过(AUDIT_PASSED)，元凶={res.computed_metrics['top_interaction_culprit']}"
 
 
+def _verify_tc35(mod: Any) -> str:
+    _, prov, corpus = mod.generate_market_intel_benchmarks()
+    assert prov.pii_scan_passed
+    kb = mod.HybridResearchKnowledgeBase()
+    for item in corpus:
+        kb.ingest_text(title=item["title"], text=item["text"], source_name=item["source_name"], period=item["period"])
+    zh = kb.search("现制咖啡下沉市场 自营门店经营利润率", top_k=1)
+    en = kb.search("enterprise SaaS Net Dollar Retention NDR", top_k=1)
+    blocked = False
+    try:
+        kb.ingest_text(title="bad", text="联系13812345678", source_name="bad.md")
+    except mod.PIIComplianceError:
+        blocked = True
+    assert "report_coffee_chain_2026.md" in zh[0].source_locator and "report_saas_ndr_2026.md" in en[0].source_locator and blocked
+    return f"中英双语RRF首条命中({zh[0].source_locator} / {en[0].source_locator})，明文手机研报已阻断"
+
+
+def _verify_tc36(mod: Any, tmp_root: Path) -> str:
+    import docx as _docx
+
+    p_md = tmp_root / "note.md"
+    p_md.write_text("冷链库存周转天数 DIO 压缩至 16 天。", encoding="utf-8")
+    p_dx = tmp_root / "board.docx"
+    d = _docx.Document()
+    d.add_paragraph("2027年联营门店扩张聚焦县域商圈。")
+    d.save(str(p_dx))
+    kb = mod.HybridResearchKnowledgeBase()
+    kb.ingest_file(p_md)
+    kb.ingest_file(p_dx)
+    hits = kb.search("县域商圈 联营门店", top_k=1)
+    assert hits[0].source_locator == "board.docx#chunk-1"
+    return "MD与原生Word(.docx)跨文件入库并精确命中 board.docx#chunk-1"
+
+
+def _verify_tc37(mod: Any) -> str:
+    c = mod.MarketIntelligenceClient()
+    df_p, prov, cites = c.fetch_peer_financial_benchmark(allow_online=False)
+    sz = mod.estimate_tam_sam_som(
+        market_name="Coffee", total_target_population=1.4e9, annual_spend_per_capita=320.0,
+        serviceable_segment_share=0.55, obtainable_market_share=0.14,
+    )
+    bad = mod.audit_citations_integrity([
+        mod.EvidenceCitation("[F]", "WEB_TAVILY", "x", "no_url", "txt", "2026", 0.5, False)
+    ])
+    assert len(df_p) == 5 and prov.pii_scan_passed and mod.audit_citations_integrity(cites).audit_passed
+    assert sz.hierarchy_valid and sz.tam_value == 448.0 and not bad.audit_passed
+    return f"5家同行快照通过，TAM={sz.tam_value}B->SOM={sz.som_value}B RMB，无锚点伪造引用已拦截"
+
+
+def _verify_tc38(mod: Any) -> str:
+    df_p, prov, _ = mod.generate_market_intel_benchmarks()
+    agent = mod.CodeActBusinessAgent(
+        prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__"))
+    )
+    res = agent.analyze(
+        question="请对现制饮品同行进行财报对标、TAM/SAM/SOM市场空间测算并检索研报知识库",
+        tables=[
+            mod.TableInputSpec(
+                table_name="peer_filings",
+                source=df_p,
+                industry_domain=prov.industry_domain,
+                source_category=prov.source_category,
+                source_description=prov.source_description,
+                time_span=prov.time_span,
+                acquisition_method=prov.acquisition_method,
+                primary_key="ticker",
+                non_negative_cols=("store_count", "annual_revenue_bn"),
+            )
+        ],
+    )
+    assert res.audit_report.verdict == "AUDIT_PASSED" and res.computed_metrics["citation_audit_passed"] == 1
+    return f"Code-Act市场情报+RAG闭环通过(AUDIT_PASSED)，TopROE={res.computed_metrics['top_roe_peer']}"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -1354,7 +1478,7 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     # 4. Verify isolated direct run of File 1 outside repository & collect case metrics
     standalone_stdout, case_results = verify_isolated_standalone_py(py_file)
 
-    # 5. Collect Data Provenance Records (including v0.2.0 .. v0.6.0 benchmarks)
+    # 5. Collect Data Provenance Records (including v0.2.0 .. v0.8.0 benchmarks)
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
     from ba_agent.analytics.causal_inference import generate_causal_ab_and_did_benchmarks
     from ba_agent.analytics.customer_lifecycle import generate_customer_lifecycle_benchmark
@@ -1362,6 +1486,7 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     from ba_agent.analytics.forecasting_ml import generate_forecasting_and_churn_benchmarks
     from ba_agent.domain.multi_industry import generate_all_synthetic_benchmarks
     from ba_agent.eda.data_hygiene import generate_dirty_omniretail_benchmark
+    from ba_agent.intel.market_rag import generate_market_intel_benchmarks
 
     _, prov_records = generate_all_synthetic_benchmarks(seed=42)
     _, dirty_prov, _ = generate_dirty_omniretail_benchmark(seed=42)
@@ -1369,7 +1494,8 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     _, causal_provs = generate_causal_ab_and_did_benchmarks(seed=42)
     _, fc_provs = generate_forecasting_and_churn_benchmarks(seed=42)
     _, rca_prov = generate_root_cause_anomaly_benchmark(seed=42)
-    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov]
+    _, peer_prov, _ = generate_market_intel_benchmarks()
+    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov, peer_prov]
 
     # 6. Generate File 2: `test_cases_and_records_<version>.docx` (Microsoft Word)
     now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -1474,14 +1600,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v0.6.0")
+    parser.add_argument("--version", default="v0.8.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="第1周第4版迭代(v0.6.0)：上线财务三表恒等勾稽与五因子杜邦ROE树状拆解、10,000次向量化蒙特卡洛NPV/IRR风险与Spearman敏感性模拟及Adtributor多维异动根因自动下钻引擎",
+        default="第1周第5版迭代(v0.8.0)：上线双模式Tavily联网情报与公开财报同行对标网关、支持MD/TXT/DOCX/PDF的中英双语Hybrid RAG(Okapi BM25+TF-IDF+RRF)、TAM/SAM/SOM市场空间测算及强制URL/#chunk-出处锚定审计引擎",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

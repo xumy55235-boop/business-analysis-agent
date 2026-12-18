@@ -49,6 +49,12 @@ from ba_agent.eda.data_hygiene import (
     load_compliant_business_table,
     profile_and_clean_dataset,
 )
+from ba_agent.intel.market_rag import (
+    HybridResearchKnowledgeBase,
+    MarketIntelligenceClient,
+    audit_citations_integrity,
+    estimate_tam_sam_som,
+)
 from ba_agent.llm.gemini_client import GeminiInteractionsClient
 from ba_agent.prompts.loader import PromptRegistry
 from ba_agent.sandbox.executor import StatefulCodeSandbox
@@ -145,6 +151,11 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
 
     if any(
         k in q_lower
+        for k in ("竞品", "行业研报", "招股书", "财报对标", "同行", "市场空间", "tam", "sam", "som", "知识库", "rag", "溯源")
+    ) or {"store_count", "store_op_margin_pct", "roe_pct"} <= all_cols:
+        return "market_intel_rag"
+    if any(
+        k in q_lower
         for k in ("杜邦", "dupont", "三表", "蒙特卡洛", "monte carlo", "根因", "下钻", "异动", "adtributor", "root cause")
     ) or {"baseline_revenue", "actual_revenue"} <= all_cols:
         return "finance_risk_rootcause"
@@ -185,6 +196,11 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
 def build_default_mece_hypotheses(industry: str) -> list[str]:
     """Generate structured MECE analytical hypotheses tailored to the detected industry."""
     mapping = {
+        "market_intel_rag": [
+            "H1 (同行财务与门店对标): 目标企业与主要竞品在门店规模、毛利率、单店经营利润率、SSSG 与 ROE 上的核心差距何在？",
+            "H2 (赛道空间与层级约束): TAM -> SAM -> SOM 市场空间测算是否满足严格单调层级(0 <= SOM <= SAM <= TAM)？",
+            "H3 (证据溯源与零隐私审计): 全部外部情报与本地研报 RAG 片段是否均绑定有效 URL 或 `#chunk-N` 锚点且零未脱敏隐私泄露？",
+        ],
         "finance_risk_rootcause": [
             "H1 (维度惊奇度定位): 在区域、渠道、品类与城市线级等多维组合中，哪个维度的分布偏移 Jensen-Shannon 散度(Surprise)最高？",
             "H2 (解释力与交叉罪魁祸首): 哪个单维及二维交叉切片(如 East × Delivery)贡献了最高比例的总异动解释力(Explanatory Power)？",
@@ -238,6 +254,56 @@ def synthesize_deterministic_analysis_code(
     _ = (question, error_feedback, attempt)
     primary_table = plan.target_tables[0]
     cols = set(schemas[primary_table])
+
+    if plan.industry_domain == "market_intel_rag" and {
+        "ticker",
+        "annual_revenue_bn",
+        "roe_pct",
+    } <= cols:
+        return f'''```python
+peer_ranked = duckdb_conn.execute("""
+    SELECT
+        ticker,
+        company_archetype,
+        store_count,
+        annual_revenue_bn,
+        gross_margin_pct,
+        store_op_margin_pct,
+        sssg_pct,
+        roe_pct
+    FROM {primary_table}
+    ORDER BY roe_pct DESC
+""").df()
+intel_client = MarketIntelligenceClient()
+citations = intel_client.search_web_intelligence(
+    "现制咖啡下沉市场 自营门店经营利润率", max_results=2, allow_online=False
+)
+cite_audit = audit_citations_integrity(citations)
+sizing = estimate_tam_sam_som(
+    market_name="China Freshly-Made Coffee & Tea",
+    total_target_population=1_400_000_000,
+    annual_spend_per_capita=320.0,
+    serviceable_segment_share=0.55,
+    obtainable_market_share=0.14,
+)
+ANALYSIS_METRICS = {{
+    "peer_count": int(len(peer_ranked)),
+    "top_roe_peer": str(peer_ranked.iloc[0]["ticker"]),
+    "top_roe_pct": round(float(peer_ranked.iloc[0]["roe_pct"]), 2),
+    "median_store_op_margin_pct": round(float(peer_ranked["store_op_margin_pct"].median()), 2),
+    "tam_rmb_bn": sizing.tam_value,
+    "sam_rmb_bn": sizing.sam_value,
+    "som_rmb_bn": sizing.som_value,
+    "verified_citation_count": cite_audit.verified_anchor_count,
+    "citation_audit_passed": int(cite_audit.audit_passed),
+}}
+print("=== Comparable Peer Financial Benchmark (Ranked by ROE) ===")
+print(peer_ranked.to_string(index=False))
+print(f"\\n=== Market Sizing (TAM/SAM/SOM) ===\\nTAM={{sizing.tam_value}}B -> SAM={{sizing.sam_value}}B -> SOM={{sizing.som_value}}B RMB")
+print("\\n=== Anchored Hybrid RAG Citations ===")
+for c in citations:
+    print(f"{{c.citation_id}} {{c.source_locator}} (score={{c.relevance_score}}) | {{c.excerpt[:120]}}...")
+```'''
 
     if plan.industry_domain == "finance_risk_rootcause" and {
         "baseline_revenue",
@@ -808,6 +874,10 @@ class CodeActBusinessAgent:
         sandbox.namespace["analyze_three_statements_and_dupont"] = analyze_three_statements_and_dupont
         sandbox.namespace["run_monte_carlo_npv_irr"] = run_monte_carlo_npv_irr
         sandbox.namespace["run_adtributor_root_cause"] = run_adtributor_root_cause
+        sandbox.namespace["HybridResearchKnowledgeBase"] = HybridResearchKnowledgeBase
+        sandbox.namespace["MarketIntelligenceClient"] = MarketIntelligenceClient
+        sandbox.namespace["estimate_tam_sam_som"] = estimate_tam_sam_som
+        sandbox.namespace["audit_citations_integrity"] = audit_citations_integrity
         try:
             # Stage 0 & Stage 1a: Zero-PII ingestion + Automated Data Hygiene + DuckDB registration
             for spec in tables:
@@ -912,7 +982,7 @@ class CodeActBusinessAgent:
             )
 
             return AgentPipelineResult(
-                version="0.6.0",
+                version="0.8.0",
                 plan=plan,
                 provenance_records=provenance_records,
                 hygiene_reports=hygiene_reports,

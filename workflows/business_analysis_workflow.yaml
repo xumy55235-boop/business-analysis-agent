@@ -5,8 +5,8 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "0.6.0"
-updated_at: "2026-12-15"
+version: "0.8.0"
+updated_at: "2026-12-18"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
 
@@ -41,6 +41,13 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "market_intel_rag"
+      name: "外部市场情报、公开财报同行对标与中英双语 Hybrid RAG 知识库 (v0.8.0)"
+      core_operators:
+        - "HybridResearchKnowledgeBase"
+        - "MarketIntelligenceClient"
+        - "estimate_tam_sam_som"
+        - "audit_citations_integrity"
     - id: "finance_risk_rootcause"
       name: "财务三表五因子杜邦、万次蒙特卡洛风险模拟与 Adtributor 多维根因下钻 (v0.6.0)"
       core_operators:
