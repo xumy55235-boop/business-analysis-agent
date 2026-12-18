@@ -982,7 +982,7 @@ class CodeActBusinessAgent:
             )
 
             return AgentPipelineResult(
-                version="0.8.0",
+                version="1.0.0",
                 plan=plan,
                 provenance_records=provenance_records,
                 hygiene_reports=hygiene_reports,

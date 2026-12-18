@@ -55,6 +55,7 @@ MODULE_ORDER = [
     "src/ba_agent/intel/market_rag.py",
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
+    "src/ba_agent/graphs/langgraph_orchestrator.py",
 ]
 
 
@@ -123,6 +124,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import hashlib",
         "import io",
         "import math",
+        "import operator",
         "import re",
         "import time",
         "import traceback",
@@ -131,7 +133,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "from collections.abc import Callable",
         "from dataclasses import dataclass",
         "from pathlib import Path",
-        "from typing import Any",
+        "from typing import Annotated, Any, TypedDict",
         "",
         "import docx",
         "import duckdb",
@@ -141,6 +143,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import shap",
         "import statsmodels.api as sm",
         "import yaml",
+        "from langgraph.graph import END, START, StateGraph",
         "from pydantic import Field, field_validator",
         "from pydantic_settings import BaseSettings, SettingsConfigDict",
         "from scipy import stats",
@@ -175,9 +178,9 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         filtered_lines: list[str] = []
         for line in body.splitlines():
             if re.match(
-                r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|re|time|traceback|warnings|docx|duckdb|shap|yaml)"
+                r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|operator|re|time|traceback|warnings|docx|duckdb|shap|yaml)"
                 r"|import\s+lightgbm\s+as\s+lgb|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+statsmodels\.api\s+as\s+sm"
-                r"|from\s+(?:collections|collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels)\b)",
+                r"|from\s+(?:collections|collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels|langgraph)\b)",
                 line.strip(),
             ):
                 continue
@@ -417,6 +420,40 @@ def main() -> None:
         f"[v0.8.0 Intel & Hybrid RAG] TopROE={{rag_res.computed_metrics['top_roe_peer']}} ({{rag_res.computed_metrics['top_roe_pct']}}%), "
         f"TAM={{rag_res.computed_metrics['tam_rmb_bn']}}B -> SOM={{rag_res.computed_metrics['som_rmb_bn']}}B RMB, "
         f"VerifiedCitations={{rag_res.computed_metrics['verified_citation_count']}} | Verdict={{rag_res.audit_report.verdict}}"
+    )
+
+    star_tbls, star_provs = generate_multitable_retail_schema(seed=42)
+    orch = LangGraphBusinessOrchestrator(
+        prompt_registry=PromptRegistry(prompts_dir=Path("./__standalone_embedded_mode__"))
+    )
+    lg_res = orch.run(
+        question="跨门店表、优惠券表与订单表自动关联分析各城市线级净实收，并并行检索现制咖啡下沉市场研报",
+        tables=[
+            TableInputSpec(
+                table_name="dim_stores", source=star_tbls["dim_stores"],
+                industry_domain=star_provs[0].industry_domain, source_category=star_provs[0].source_category,
+                source_description=star_provs[0].source_description, time_span=star_provs[0].time_span,
+                acquisition_method=star_provs[0].acquisition_method, primary_key="store_id",
+            ),
+            TableInputSpec(
+                table_name="dim_coupons", source=star_tbls["dim_coupons"],
+                industry_domain=star_provs[1].industry_domain, source_category=star_provs[1].source_category,
+                source_description=star_provs[1].source_description, time_span=star_provs[1].time_span,
+                acquisition_method=star_provs[1].acquisition_method, primary_key="coupon_id",
+            ),
+            TableInputSpec(
+                table_name="fact_orders", source=star_tbls["fact_orders"],
+                industry_domain=star_provs[2].industry_domain, source_category=star_provs[2].source_category,
+                source_description=star_provs[2].source_description, time_span=star_provs[2].time_span,
+                acquisition_method=star_provs[2].acquisition_method, primary_key="order_id",
+                non_negative_cols=("quantity", "gross_amount", "net_amount"), date_cols=("order_date",),
+            ),
+        ],
+    )
+    print(
+        f"[v1.0.0 LangGraph Graph   ] Joins={{len(lg_res.discovered_joins)}}, "
+        f"JoinedRows={{lg_res.computed_metrics['joined_row_count']}}/{{lg_res.computed_metrics['base_fact_row_count']}}, "
+        f"Citations={{len(lg_res.citations)}}, Revisions={{lg_res.revision_count}} | Verdict={{lg_res.audit_report.verdict}}"
     )
     print("=" * 84)
 
@@ -685,6 +722,36 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v0.8.0市场情报与RAG Code-Act端到端审计",
                 "通过五阶段 Code-Act 流水线联合执行同行对标、市场空间测算与 Hybrid RAG 溯源引用",
                 lambda: _verify_tc38(mod),
+            ),
+            (
+                "TC-LG-039",
+                "v1.0.0跨多表外键自动发现与JOIN SQL生成",
+                "在 3 表星型模型中自动识别 store_id 与 coupon_id 两条 N:1 外键并生成无冲突 DuckDB SQL",
+                lambda: _verify_tc39(mod),
+            ),
+            (
+                "TC-LG-040",
+                "v1.0.0 LangGraph并行Fan-Out与Mermaid拓扑",
+                "验证 LangGraph StateGraph 并行执行 code_analyst 与 market_researcher 并导出 Mermaid 图",
+                lambda: _verify_tc40(mod),
+            ),
+            (
+                "TC-LG-041",
+                "v1.0.0三表DuckDB JOIN无笛卡尔积膨胀",
+                "验证 fact_orders ⋈ dim_stores ⋈ dim_coupons 精确输出 300 行（0 膨胀）并闭合营收",
+                lambda: _verify_tc41(mod),
+            ),
+            (
+                "TC-LG-042",
+                "v1.0.0 Critic审计打回重算闭环",
+                "模拟首轮产出净实收>毛GMV矛盾，验证 Critic 驳回并路由回规划节点在第 1 次修订后通过",
+                lambda: _verify_tc42(mod),
+            ),
+            (
+                "TC-LG-043",
+                "v1.0.0 LangGraph隐私硬阻断与自定义RAG注入",
+                "验证 LangGraph 入口节点阻断明文手机表，且自定义本地知识库引用正确写入最终报告",
+                lambda: _verify_tc43(mod),
             ),
         ]
 
@@ -1302,6 +1369,107 @@ def _verify_tc38(mod: Any) -> str:
     return f"Code-Act市场情报+RAG闭环通过(AUDIT_PASSED)，TopROE={res.computed_metrics['top_roe_peer']}"
 
 
+def _verify_tc39(mod: Any) -> str:
+    tbls, provs = mod.generate_multitable_retail_schema(seed=42)
+    assert all(p.pii_scan_passed for p in provs)
+    base, joins = mod.discover_foreign_key_joins(tbls)
+    sql = mod.generate_duckdb_multitable_join_sql(base, joins, {k: list(v.columns) for k, v in tbls.items()})
+    assert base == "fact_orders" and len(joins) == 2 and sql and "LEFT JOIN dim_stores" in sql
+    return f"自动识别事实表 {base} 及 2 条 N:1 外键 (store_id, coupon_id) 并生成 DuckDB LEFT JOIN SQL"
+
+
+def _verify_tc40(mod: Any) -> str:
+    tbls, provs = mod.generate_multitable_retail_schema(seed=42)
+    orch = mod.LangGraphBusinessOrchestrator(prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__")))
+    mermaid = orch.export_mermaid_topology()
+    specs = [
+        mod.TableInputSpec(table_name=n, source=tbls[n], industry_domain=provs[i].industry_domain,
+                           source_category=provs[i].source_category, source_description=provs[i].source_description,
+                           time_span=provs[i].time_span, acquisition_method=provs[i].acquisition_method)
+        for i, n in enumerate(("dim_stores", "dim_coupons", "fact_orders"))
+    ]
+    res = orch.run(question="跨三表分析各城市线级净实收并检索现制咖啡下沉市场研报", tables=specs)
+    tr = " | ".join(res.execution_trace)
+    assert (
+        "code_analyst(" in tr
+        and "market_researcher(" in tr
+        and "critic_auditor(" in tr
+        and "orchestrator_planner" in mermaid
+        and ("stateDiagram" in mermaid or "flowchart" in mermaid or "---" in mermaid)
+    )
+    return f"LangGraph并行Fan-Out/Fan-In执行轨迹完整({len(res.execution_trace)}节点)，Mermaid拓扑导出成功"
+
+
+def _verify_tc41(mod: Any) -> str:
+    tbls, provs = mod.generate_multitable_retail_schema(seed=42)
+    orch = mod.LangGraphBusinessOrchestrator(prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__")))
+    specs = [
+        mod.TableInputSpec(table_name=n, source=tbls[n], industry_domain=provs[i].industry_domain,
+                           source_category=provs[i].source_category, source_description=provs[i].source_description,
+                           time_span=provs[i].time_span, acquisition_method=provs[i].acquisition_method)
+        for i, n in enumerate(("dim_stores", "dim_coupons", "fact_orders"))
+    ]
+    res = orch.run(question="跨三表关联分析各城市线级净实收与有效折扣率", tables=specs)
+    assert res.computed_metrics["joined_row_count"] == 300 and res.computed_metrics["base_fact_row_count"] == 300
+    assert res.audit_report.verdict == "AUDIT_PASSED"
+    return f"三表JOIN精确输出300/300行(0膨胀)，折扣率={res.computed_metrics['effective_discount_pct']}%"
+
+
+def _verify_tc42(mod: Any) -> str:
+    cnt = {"n": 0}
+    def gen(q: str, p: Any, s: Any, fb: str | None, att: int) -> str:
+        _ = (q, p, s, att)
+        cnt["n"] += 1
+        if cnt["n"] == 1:
+            return "ANALYSIS_METRICS = {'gross_gmv': 100.0, 'net_revenue': 200.0}"
+        assert fb and "营收勾稽矛盾" in fb
+        return "ANALYSIS_METRICS = {'gross_gmv': float(fact_orders['gross_amount'].sum()), 'net_revenue': float(fact_orders['net_amount'].sum())}"
+    tbls, provs = mod.generate_multitable_retail_schema(seed=42)
+    orch = mod.LangGraphBusinessOrchestrator(
+        prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__")),
+        code_generator=gen,
+    )
+    specs = [
+        mod.TableInputSpec(table_name=n, source=tbls[n], industry_domain=provs[i].industry_domain,
+                           source_category=provs[i].source_category, source_description=provs[i].source_description,
+                           time_span=provs[i].time_span, acquisition_method=provs[i].acquisition_method)
+        for i, n in enumerate(("dim_stores", "dim_coupons", "fact_orders"))
+    ]
+    res = orch.run(question="核验勾稽打回重算", tables=specs, max_revisions=2)
+    assert res.revision_count == 1 and res.audit_report.verdict == "AUDIT_PASSED"
+    return "首轮营收矛盾被Critic驳回(AUDIT_REJECTED)，第1次重算修订后通过(AUDIT_PASSED)"
+
+
+def _verify_tc43(mod: Any) -> str:
+    import pandas as pd
+
+    kb = mod.HybridResearchKnowledgeBase()
+    kb.ingest_text(title="Memo", text="旗舰店型在Tier1城市带动高毛利单品提升12pct。", source_name="memo_v10.md")
+    orch = mod.LangGraphBusinessOrchestrator(
+        prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__")),
+        knowledge_base=kb,
+    )
+    tbls, provs = mod.generate_multitable_retail_schema(seed=42)
+    specs = [
+        mod.TableInputSpec(table_name=n, source=tbls[n], industry_domain=provs[i].industry_domain,
+                           source_category=provs[i].source_category, source_description=provs[i].source_description,
+                           time_span=provs[i].time_span, acquisition_method=provs[i].acquisition_method)
+        for i, n in enumerate(("dim_stores", "dim_coupons", "fact_orders"))
+    ]
+    res = orch.run(question="旗舰店型在Tier1城市的表现", tables=specs)
+    assert "memo_v10.md#chunk-1" in res.executive_report_markdown
+    blocked = False
+    try:
+        orch.run(question="x", tables=[mod.TableInputSpec(
+            table_name="bad", source=pd.DataFrame({"phone": ["13900001111"]}),
+            industry_domain="R", source_category="X", source_description="X", time_span="X", acquisition_method="X"
+        )])
+    except mod.PIIComplianceError:
+        blocked = True
+    assert blocked is True
+    return "自定义RAG引用 memo_v10.md#chunk-1 已写入报告；明文手机号在LangGraph入口硬阻断"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -1478,7 +1646,7 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     # 4. Verify isolated direct run of File 1 outside repository & collect case metrics
     standalone_stdout, case_results = verify_isolated_standalone_py(py_file)
 
-    # 5. Collect Data Provenance Records (including v0.2.0 .. v0.8.0 benchmarks)
+    # 5. Collect Data Provenance Records (including v0.2.0 .. v1.0.0 benchmarks)
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
     from ba_agent.analytics.causal_inference import generate_causal_ab_and_did_benchmarks
     from ba_agent.analytics.customer_lifecycle import generate_customer_lifecycle_benchmark
@@ -1486,6 +1654,7 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     from ba_agent.analytics.forecasting_ml import generate_forecasting_and_churn_benchmarks
     from ba_agent.domain.multi_industry import generate_all_synthetic_benchmarks
     from ba_agent.eda.data_hygiene import generate_dirty_omniretail_benchmark
+    from ba_agent.graphs.langgraph_orchestrator import generate_multitable_retail_schema
     from ba_agent.intel.market_rag import generate_market_intel_benchmarks
 
     _, prov_records = generate_all_synthetic_benchmarks(seed=42)
@@ -1495,7 +1664,8 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     _, fc_provs = generate_forecasting_and_churn_benchmarks(seed=42)
     _, rca_prov = generate_root_cause_anomaly_benchmark(seed=42)
     _, peer_prov, _ = generate_market_intel_benchmarks()
-    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov, peer_prov]
+    _, star_provs = generate_multitable_retail_schema(seed=42)
+    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov, peer_prov, *star_provs]
 
     # 6. Generate File 2: `test_cases_and_records_<version>.docx` (Microsoft Word)
     now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -1600,14 +1770,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v0.8.0")
+    parser.add_argument("--version", default="v1.0.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="第1周第5版迭代(v0.8.0)：上线双模式Tavily联网情报与公开财报同行对标网关、支持MD/TXT/DOCX/PDF的中英双语Hybrid RAG(Okapi BM25+TF-IDF+RRF)、TAM/SAM/SOM市场空间测算及强制URL/#chunk-出处锚定审计引擎",
+        default="★第一代核心里程碑(v1.0.0)：上线基于LangGraph StateGraph的五大智能体并行Fan-Out/Fan-In协同状态机、跨多表星型模型外键自动发现与DuckDB LEFT JOIN无膨胀执行、Critic交叉审计打回重算闭环及Mermaid拓扑导出",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

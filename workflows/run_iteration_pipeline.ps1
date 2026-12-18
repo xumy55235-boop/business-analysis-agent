@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v0.8.0",
-    [string]$Summary = "第1周第5版迭代(v0.8.0)：上线双模式Tavily联网情报与公开财报同行对标网关、支持MD/TXT/DOCX/PDF的中英双语Hybrid RAG(Okapi BM25+TF-IDF+RRF)、TAM/SAM/SOM市场空间测算及强制URL/#chunk-出处锚定审计引擎"
+    [string]$Version = "v1.0.0",
+    [string]$Summary = "★第一代核心里程碑(v1.0.0)：上线基于LangGraph StateGraph的五大智能体并行Fan-Out/Fan-In协同状态机、跨多表星型模型外键自动发现与DuckDB LEFT JOIN无膨胀执行、Critic交叉审计打回重算闭环及Mermaid拓扑导出"
 )
 
 $ErrorActionPreference = "Stop"

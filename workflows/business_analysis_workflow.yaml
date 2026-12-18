@@ -5,7 +5,7 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "0.8.0"
+version: "1.0.0"
 updated_at: "2026-12-18"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
@@ -41,6 +41,12 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "langgraph_multitable_orchestrator"
+      name: "LangGraph 五大智能体并行协同状态机与跨多表自动 Join 正式版 (v1.0.0 里程碑)"
+      core_operators:
+        - "LangGraphBusinessOrchestrator"
+        - "discover_foreign_key_joins"
+        - "generate_duckdb_multitable_join_sql"
     - id: "market_intel_rag"
       name: "外部市场情报、公开财报同行对标与中英双语 Hybrid RAG 知识库 (v0.8.0)"
       core_operators:
