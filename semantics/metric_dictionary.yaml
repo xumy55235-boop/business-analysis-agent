@@ -1,0 +1,208 @@
+# ==============================================================================
+# 企业标准商业指标口径语义字典 (Enterprise Semantic Metric Dictionary)
+# 同步嵌入 iterations/<version>/source_and_prompts_<version>.py 以支持离线直跑
+# ==============================================================================
+
+version: "1.2.0"
+schema_version: "1.0"
+owner: "Business Analysis Agent Governance"
+updated_at: "2026-12-18"
+description: >-
+  跨五大行业统一的核心商业指标口径语义层。所有智能体在生成 DuckDB/Python 量化代码、
+  执行多轮 What-If 反事实沙盘推演与 Critic 交叉审计时，必须以本字典定义的标准公式为准，
+  杜绝“毛 GMV vs 净营收”“毛 ROAS vs 净 ROAS”等口径漂移。
+
+metrics:
+  - metric_id: "gross_gmv"
+    display_name: "毛成交总额 (Gross GMV)"
+    aliases: ["GMV", "毛GMV", "总成交额", "吊牌销售额", "gross_amount"]
+    industry_domain: "cross_industry"
+    formula_sql: "COALESCE(SUM(gross_amount), 0.0)"
+    formula_expr: "SUM(gross_amount)"
+    dependencies: []
+    unit: "RMB"
+    precision: 2
+    description: "未剔除优惠券补贴、平台折扣与退货前的订单吊牌总金额。"
+    guardrails:
+      min_value: 0.0
+
+  - metric_id: "net_revenue"
+    display_name: "净实收营收 (Net Revenue)"
+    aliases: ["净营收", "净实收", "券后实收", "净销售额", "实收金额", "net_amount"]
+    industry_domain: "cross_industry"
+    formula_sql: "COALESCE(SUM(net_amount), 0.0)"
+    formula_expr: "SUM(net_amount)"
+    dependencies: []
+    unit: "RMB"
+    precision: 2
+    description: "剔除优惠券补贴、满减折扣与退货退款后的实际确认净收入。"
+    guardrails:
+      min_value: 0.0
+      must_not_exceed: "gross_gmv"
+
+  - metric_id: "effective_subsidy_rate_pct"
+    display_name: "有效补贴率 (%)"
+    aliases: ["补贴率", "折扣率", "优惠率", "subsidy_rate"]
+    industry_domain: "chain_retail_fb"
+    formula_sql: "CASE WHEN ({{gross_gmv}}) > 0 THEN (1.0 - ({{net_revenue}}) / ({{gross_gmv}})) * 100.0 ELSE 0.0 END"
+    formula_expr: "(1 - net_revenue / gross_gmv) * 100"
+    dependencies: ["gross_gmv", "net_revenue"]
+    unit: "%"
+    precision: 2
+    description: "综合折扣与券补贴占毛成交额的百分比（含退货影响时请配合退货率拆解）。"
+    guardrails:
+      min_value: 0.0
+      max_value: 100.0
+
+  - metric_id: "total_units"
+    display_name: "总销量 / 总杯量 (Total Units)"
+    aliases: ["销量", "杯量", "件数", "总件数", "units", "quantity"]
+    industry_domain: "cross_industry"
+    formula_sql: "COALESCE(SUM(units), 0.0)"
+    formula_expr: "SUM(units)"
+    dependencies: []
+    unit: "units"
+    precision: 2
+    description: "统计周期内的净有效销售件数或杯量。"
+    guardrails:
+      min_value: 0.0
+
+  - metric_id: "blended_asp"
+    display_name: "综合净客单价 / 单杯实收 (Blended ASP)"
+    aliases: ["ASP", "客单价", "单杯实收", "平均实收价", "件单价"]
+    industry_domain: "chain_retail_fb"
+    formula_sql: "CASE WHEN ({{total_units}}) > 0 THEN ({{net_revenue}}) / ({{total_units}}) ELSE 0.0 END"
+    formula_expr: "net_revenue / total_units"
+    dependencies: ["net_revenue", "total_units"]
+    unit: "RMB"
+    precision: 2
+    description: "单位销量对应的净实收金额。"
+    guardrails:
+      min_value: 0.0
+
+  - metric_id: "total_cogs"
+    display_name: "总销货成本 (Total COGS)"
+    aliases: ["COGS", "销货成本", "原料成本", "变动成本", "cogs"]
+    industry_domain: "cross_industry"
+    formula_sql: "COALESCE(SUM(cogs), 0.0)"
+    formula_expr: "SUM(cogs)"
+    dependencies: []
+    unit: "RMB"
+    precision: 2
+    description: "直接与销售挂钩的原材料、商品采购与履约变动成本。"
+    guardrails:
+      min_value: 0.0
+
+  - metric_id: "gross_profit"
+    display_name: "毛利额 (Gross Profit)"
+    aliases: ["毛利", "毛利润", "gross_profit"]
+    industry_domain: "cross_industry"
+    formula_sql: "({{net_revenue}}) - ({{total_cogs}})"
+    formula_expr: "net_revenue - total_cogs"
+    dependencies: ["net_revenue", "total_cogs"]
+    unit: "RMB"
+    precision: 2
+    description: "净实收营收扣除直接销货成本后的毛利。"
+    guardrails: {}
+
+  - metric_id: "gross_margin_pct"
+    display_name: "毛利率 (%)"
+    aliases: ["毛利率", "gross_margin"]
+    industry_domain: "cross_industry"
+    formula_sql: "CASE WHEN ({{net_revenue}}) > 0 THEN (({{gross_profit}}) / ({{net_revenue}})) * 100.0 ELSE 0.0 END"
+    formula_expr: "(gross_profit / net_revenue) * 100"
+    dependencies: ["gross_profit", "net_revenue"]
+    unit: "%"
+    precision: 2
+    description: "毛利额占净实收营收的百分比。"
+    guardrails:
+      max_value: 100.0
+
+  - metric_id: "marketing_spend"
+    display_name: "营销投放费用 (Marketing Spend)"
+    aliases: ["投流费", "广告费", "营销费用", "ad_spend"]
+    industry_domain: "ecommerce_omnichannel"
+    formula_sql: "COALESCE(SUM(marketing_spend), 0.0)"
+    formula_expr: "SUM(marketing_spend)"
+    dependencies: []
+    unit: "RMB"
+    precision: 2
+    description: "付费流量采购、渠道佣金推广及获客广告总支出。"
+    guardrails:
+      min_value: 0.0
+
+  - metric_id: "fixed_cost"
+    display_name: "固定经营成本 (Fixed Cost)"
+    aliases: ["固定成本", "租金人工", "门店固定费用", "overhead"]
+    industry_domain: "chain_retail_fb"
+    formula_sql: "COALESCE(SUM(fixed_cost), 0.0)"
+    formula_expr: "SUM(fixed_cost)"
+    dependencies: []
+    unit: "RMB"
+    precision: 2
+    description: "租金、全职人工、水电折旧及分摊的固定运营费用。"
+    guardrails:
+      min_value: 0.0
+
+  - metric_id: "net_roas"
+    display_name: "净实收 ROAS (Net ROAS)"
+    aliases: ["净ROAS", "ROAS", "净投产比", "广告投产比"]
+    industry_domain: "ecommerce_omnichannel"
+    formula_sql: "CASE WHEN ({{marketing_spend}}) > 0 THEN ({{net_revenue}}) / ({{marketing_spend}}) ELSE 0.0 END"
+    formula_expr: "net_revenue / marketing_spend"
+    dependencies: ["net_revenue", "marketing_spend"]
+    unit: "x"
+    precision: 2
+    description: "严格采用剔除退货与补贴后的净实收营收除以营销投放费用，严禁以毛 GMV 虚增 ROAS。"
+    guardrails:
+      min_value: 0.0
+
+  - metric_id: "store_operating_profit"
+    display_name: "经营净利润 / 门店经营利润 (Operating Profit)"
+    aliases: ["经营利润", "门店经营利润", "净利润", "净利", "贡献利润", "net_profit"]
+    industry_domain: "chain_retail_fb"
+    formula_sql: "({{gross_profit}}) - ({{marketing_spend}}) - ({{fixed_cost}})"
+    formula_expr: "net_revenue - total_cogs - marketing_spend - fixed_cost"
+    dependencies: ["gross_profit", "marketing_spend", "fixed_cost"]
+    unit: "RMB"
+    precision: 2
+    description: "毛利扣除营销投放费用与固定经营成本后的经营利润（息税前口径）。"
+    guardrails: {}
+
+  - metric_id: "net_profit_margin_pct"
+    display_name: "经营净利率 (%)"
+    aliases: ["净利率", "经营利润率", "利润率", "operating_margin"]
+    industry_domain: "cross_industry"
+    formula_sql: "CASE WHEN ({{net_revenue}}) > 0 THEN (({{store_operating_profit}}) / ({{net_revenue}})) * 100.0 ELSE 0.0 END"
+    formula_expr: "(store_operating_profit / net_revenue) * 100"
+    dependencies: ["store_operating_profit", "net_revenue"]
+    unit: "%"
+    precision: 2
+    description: "经营净利润占净实收营收的百分比。"
+    guardrails:
+      max_value: 100.0
+
+  - metric_id: "ndr_pct"
+    display_name: "净收入留存率 (NDR %)"
+    aliases: ["NDR", "NRR", "净美元留存率", "净留存率"]
+    industry_domain: "saas_subscription"
+    formula_sql: "CASE WHEN SUM(starting_arr) > 0 THEN ((SUM(starting_arr) + SUM(expansion_arr) - SUM(contraction_arr) - SUM(churned_arr)) / SUM(starting_arr)) * 100.0 ELSE 0.0 END"
+    formula_expr: "((starting_arr + expansion_arr - contraction_arr - churned_arr) / starting_arr) * 100"
+    dependencies: []
+    unit: "%"
+    precision: 2
+    description: "SaaS 存量客户在计入增购、降级与流失后的净经常性收入留存率。"
+    guardrails:
+      min_value: 0.0
+
+  - metric_id: "cash_conversion_cycle_days"
+    display_name: "现金转换周期 (CCC 天)"
+    aliases: ["CCC", "现金周转天数", "现金转换周期"]
+    industry_domain: "manufacturing_supply_chain"
+    formula_sql: "AVG(dio_days) + AVG(dso_days) - AVG(dpo_days)"
+    formula_expr: "DIO + DSO - DPO"
+    dependencies: []
+    unit: "days"
+    precision: 2
+    description: "制造业/供应链营运资金周转效率指标：存货周转天数 + 应收账款周转天数 - 应付账款周转天数。"
+    guardrails: {}

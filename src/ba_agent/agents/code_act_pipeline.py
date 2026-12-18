@@ -39,6 +39,12 @@ from ba_agent.analytics.forecasting_ml import (
     train_churn_prediction_with_shap,
     train_lightgbm_demand_with_shap,
 )
+from ba_agent.analytics.what_if_simulator import (
+    StatefulWhatIfSession,
+    WhatIfLeverSpec,
+    parse_what_if_instruction,
+    simulate_what_if_dataframe,
+)
 from ba_agent.compliance.privacy_guard import (
     PII_VALUE_PATTERNS,
     DataProvenanceRecord,
@@ -58,6 +64,7 @@ from ba_agent.intel.market_rag import (
 from ba_agent.llm.gemini_client import GeminiInteractionsClient
 from ba_agent.prompts.loader import PromptRegistry
 from ba_agent.sandbox.executor import StatefulCodeSandbox
+from ba_agent.semantic.metric_layer import SemanticMetricLayer
 
 CODE_BLOCK_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 
@@ -151,6 +158,23 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
 
     if any(
         k in q_lower
+        for k in (
+            "what-if",
+            "whatif",
+            "反事实",
+            "沙盘",
+            "情景模拟",
+            "砍掉末位",
+            "低效渠道",
+            "指标口径",
+            "指标语义",
+            "语义层",
+            "口径字典",
+        )
+    ):
+        return "what_if_semantic_simulation"
+    if any(
+        k in q_lower
         for k in ("竞品", "行业研报", "招股书", "财报对标", "同行", "市场空间", "tam", "sam", "som", "知识库", "rag", "溯源")
     ) or {"store_count", "store_op_margin_pct", "roe_pct"} <= all_cols:
         return "market_intel_rag"
@@ -196,6 +220,11 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
 def build_default_mece_hypotheses(industry: str) -> list[str]:
     """Generate structured MECE analytical hypotheses tailored to the detected industry."""
     mapping = {
+        "what_if_semantic_simulation": [
+            "H1 (标准口径统一): 所有核心经营指标（毛 GMV、净营收、经营利润、净 ROAS）必须通过企业 YAML 指标语义层统一编译执行并校验护栏；",
+            "H2 (反事实净利桥闭环): 裁剪低效分组、调价/补贴、销量弹性/退货率与成本/投放杠杆的利润桥之和必须精确闭合(误差 <= 0.01 RMB)；",
+            "H3 (弹性与风险约束): 调价情景下若提供价格弹性系数，必须同步测算销量自然回落效应，避免静态线性高估净利增量。",
+        ],
         "market_intel_rag": [
             "H1 (同行财务与门店对标): 目标企业与主要竞品在门店规模、毛利率、单店经营利润率、SSSG 与 ROE 上的核心差距何在？",
             "H2 (赛道空间与层级约束): TAM -> SAM -> SOM 市场空间测算是否满足严格单调层级(0 <= SOM <= SAM <= TAM)？",
@@ -254,6 +283,34 @@ def synthesize_deterministic_analysis_code(
     _ = (question, error_feedback, attempt)
     primary_table = plan.target_tables[0]
     cols = set(schemas[primary_table])
+
+    if plan.industry_domain == "what_if_semantic_simulation" and {
+        "gross_amount",
+        "net_amount",
+        "cogs",
+    } <= cols:
+        return f'''```python
+sem_layer = SemanticMetricLayer()
+with StatefulWhatIfSession({primary_table}, dataset_id={primary_table!r}, semantic_layer=sem_layer) as wi_sess:
+    wi_turn = wi_sess.ask({question!r}, scenario_name="what_if_turn_1")
+ANALYSIS_METRICS = {{
+    "baseline_net_profit": wi_turn.baseline_metrics["net_profit"],
+    "scenario_net_profit": wi_turn.scenario_metrics["net_profit"],
+    "delta_net_profit": wi_turn.deltas["net_profit"],
+    "baseline_net_revenue": wi_turn.baseline_metrics["net_revenue"],
+    "scenario_net_revenue": wi_turn.scenario_metrics["net_revenue"],
+    "dropped_group_count": len(wi_turn.dropped_groups),
+    "elasticity_volume_impact_pct": wi_turn.elasticity_volume_impact_pct,
+    "profit_bridge_closure_ok": int(wi_turn.profit_bridge_closure_ok),
+    "semantic_guardrail_violations": len(wi_turn.guardrail_violations),
+}}
+print(wi_turn.summary_markdown)
+print("\\n=== Semantic Metric Layer (Before vs After) ===")
+print("Before:", wi_turn.semantic_metrics_before)
+print("After :", wi_turn.semantic_metrics_after)
+print("\\n=== Profit Bridge Breakdown ===")
+print(wi_turn.profit_bridge)
+```'''
 
     if plan.industry_domain == "market_intel_rag" and {
         "ticker",
@@ -878,6 +935,11 @@ class CodeActBusinessAgent:
         sandbox.namespace["MarketIntelligenceClient"] = MarketIntelligenceClient
         sandbox.namespace["estimate_tam_sam_som"] = estimate_tam_sam_som
         sandbox.namespace["audit_citations_integrity"] = audit_citations_integrity
+        sandbox.namespace["SemanticMetricLayer"] = SemanticMetricLayer
+        sandbox.namespace["StatefulWhatIfSession"] = StatefulWhatIfSession
+        sandbox.namespace["WhatIfLeverSpec"] = WhatIfLeverSpec
+        sandbox.namespace["parse_what_if_instruction"] = parse_what_if_instruction
+        sandbox.namespace["simulate_what_if_dataframe"] = simulate_what_if_dataframe
         try:
             # Stage 0 & Stage 1a: Zero-PII ingestion + Automated Data Hygiene + DuckDB registration
             for spec in tables:
@@ -982,7 +1044,7 @@ class CodeActBusinessAgent:
             )
 
             return AgentPipelineResult(
-                version="1.0.0",
+                version="1.2.0",
                 plan=plan,
                 provenance_records=provenance_records,
                 hygiene_reports=hygiene_reports,

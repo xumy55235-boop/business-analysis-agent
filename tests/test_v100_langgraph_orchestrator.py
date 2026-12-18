@@ -3,6 +3,7 @@
 import pandas as pd
 import pytest
 
+from ba_agent import __version__
 from ba_agent.agents.code_act_pipeline import AnalysisPlan, TableInputSpec
 from ba_agent.compliance.privacy_guard import PIIComplianceError
 from ba_agent.graphs.langgraph_orchestrator import (
@@ -84,7 +85,7 @@ def test_tc_lg_040_langgraph_parallel_fanout_and_mermaid() -> None:
         question="联合门店表、优惠券表与订单表，分析各城市线级净实收贡献并检索现制咖啡下沉市场研报",
         tables=_make_star_schema_specs(),
     )
-    assert res.version == "1.0.0"
+    assert res.version == __version__
     assert res.audit_report.verdict == "AUDIT_PASSED"
     trace_joined = " | ".join(res.execution_trace)
     assert "privacy_and_hygiene(" in trace_joined

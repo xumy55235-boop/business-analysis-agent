@@ -691,7 +691,7 @@ print(joined_analytics_df.head(5).to_string(index=False))'''
         assert plan is not None and audit is not None
 
         lines: list[str] = [
-            f"# 综合性商业分析多智能体诊断报告（`v1.0.0` · 领域：`{plan.industry_domain}`）",
+            f"# 综合性商业分析多智能体诊断报告（`v1.2.0` · 领域：`{plan.industry_domain}`）",
             "",
             f"> **分析命题**：{plan.question}  ",
             f"> **Critic 审计结论**：`{audit.verdict}` | **协同编排引擎**：`LangGraph Parallel StateGraph` | **打回重算次数**：`{state['revision_count']}`",
@@ -775,7 +775,7 @@ print(joined_analytics_df.head(5).to_string(index=False))'''
         assert final_state["plan"] is not None and final_state["audit_report"] is not None
         assert final_state["citation_audit"] is not None
         return MultiAgentGraphResult(
-            version="1.0.0",
+            version="1.2.0",
             question=question,
             plan=final_state["plan"],
             discovered_joins=final_state["discovered_joins"],

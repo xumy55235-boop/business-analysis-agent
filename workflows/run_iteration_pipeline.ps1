@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v1.0.0",
-    [string]$Summary = "★第一代核心里程碑(v1.0.0)：上线基于LangGraph StateGraph的五大智能体并行Fan-Out/Fan-In协同状态机、跨多表星型模型外键自动发现与DuckDB LEFT JOIN无膨胀执行、Critic交叉审计打回重算闭环及Mermaid拓扑导出"
+    [string]$Version = "v1.2.0",
+    [string]$Summary = "第一周收官版(v1.2.0)：上线企业级YAML标准指标口径语义层(SemanticMetricLayer，15项跨行业口径+DAG校验+DuckDB安全编译+护栏检测)与有状态多轮What-If反事实沙盘推演引擎(StatefulWhatIfSession，支持中英文自然语言解析、价格弹性联动、精确利润桥闭环、多轮累计叠加/撤回/分支对比/重置及单因素龙卷风敏感性)"
 )
 
 $ErrorActionPreference = "Stop"

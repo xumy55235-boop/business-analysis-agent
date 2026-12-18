@@ -5,7 +5,7 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "1.0.0"
+version: "1.2.0"
 updated_at: "2026-12-18"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
@@ -41,6 +41,14 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "what_if_semantic_simulation"
+      name: "有状态多轮反事实沙盘推演 (What-If) 与企业 YAML 指标语义层 (v1.2.0)"
+      core_operators:
+        - "SemanticMetricLayer"
+        - "StatefulWhatIfSession"
+        - "parse_what_if_instruction"
+        - "simulate_what_if_dataframe"
+        - "generate_channel_pnl_benchmark"
     - id: "langgraph_multitable_orchestrator"
       name: "LangGraph 五大智能体并行协同状态机与跨多表自动 Join 正式版 (v1.0.0 里程碑)"
       core_operators:

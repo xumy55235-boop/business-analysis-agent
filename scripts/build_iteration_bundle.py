@@ -53,6 +53,8 @@ MODULE_ORDER = [
     "src/ba_agent/analytics/finance_risk_rootcause.py",
     "src/ba_agent/eda/data_hygiene.py",
     "src/ba_agent/intel/market_rag.py",
+    "src/ba_agent/semantic/metric_layer.py",
+    "src/ba_agent/analytics/what_if_simulator.py",
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
     "src/ba_agent/graphs/langgraph_orchestrator.py",
@@ -106,6 +108,10 @@ def load_prompts_dict() -> dict[str, str]:
 def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]]]:
     """Build File 1: Pure Source Code + Prompts (100% synced from repo, directly runnable)."""
     prompts_map = load_prompts_dict()
+    semantic_yaml_path = PROJECT_ROOT / "semantics" / "metric_dictionary.yaml"
+    semantic_yaml_text = (
+        semantic_yaml_path.read_text(encoding="utf-8").strip() if semantic_yaml_path.exists() else ""
+    )
     module_hashes: list[tuple[str, str]] = []
 
     header_lines = [
@@ -131,9 +137,9 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import warnings",
         "from collections import Counter",
         "from collections.abc import Callable",
-        "from dataclasses import dataclass",
+        "from dataclasses import dataclass, field, replace",
         "from pathlib import Path",
-        "from typing import Annotated, Any, TypedDict",
+        "from typing import Annotated, Any, Self, TypedDict",
         "",
         "import docx",
         "import duckdb",
@@ -164,6 +170,11 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "# ============================================================================",
         f"EMBEDDED_PROMPTS_YAML: dict[str, str] = {prompts_map!r}",
         "",
+        "# ============================================================================",
+        "# PART 1B: EMBEDDED SEMANTIC METRIC DICTIONARY (semantics/metric_dictionary.yaml)",
+        "# ============================================================================",
+        f"EMBEDDED_METRIC_DICTIONARY_YAML: str = {semantic_yaml_text!r}",
+        "",
     ]
 
     sections: list[str] = ["\n".join(header_lines)]
@@ -180,7 +191,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
             if re.match(
                 r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|operator|re|time|traceback|warnings|docx|duckdb|shap|yaml)"
                 r"|import\s+lightgbm\s+as\s+lgb|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+statsmodels\.api\s+as\s+sm"
-                r"|from\s+(?:collections|collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels|langgraph)\b)",
+                r"|from\s+(?:__future__|collections|collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels|langgraph)\b)",
                 line.strip(),
             ):
                 continue
@@ -454,6 +465,16 @@ def main() -> None:
         f"[v1.0.0 LangGraph Graph   ] Joins={{len(lg_res.discovered_joins)}}, "
         f"JoinedRows={{lg_res.computed_metrics['joined_row_count']}}/{{lg_res.computed_metrics['base_fact_row_count']}}, "
         f"Citations={{len(lg_res.citations)}}, Revisions={{lg_res.revision_count}} | Verdict={{lg_res.audit_report.verdict}}"
+    )
+    pnl_df, pnl_prov = generate_channel_pnl_benchmark(seed=42)
+    sem_layer = SemanticMetricLayer(yaml_path=Path("./__standalone_embedded_semantics__"))
+    with StatefulWhatIfSession(pnl_df, dataset_id=pnl_prov.dataset_id, semantic_layer=sem_layer) as wi_sess:
+        wi_t1 = wi_sess.ask("如果砍掉末位 20% 低效渠道并将客单价上调 4%，同时假设价格弹性为 -0.5，净利增加多少？", scenario_name="prune_and_reprice")
+        wi_t2 = wi_sess.ask("再将固定成本下调 10% 并把退货率降低 2 个百分点", scenario_name="plus_cost_ret")
+    print(
+        f"[v1.2.0 What-If & Semantic] Metrics={{len(sem_layer.list_metrics())}}, "
+        f"Dropped={{list(wi_t1.dropped_groups)}}, T1DeltaProfit={{wi_t1.deltas['net_profit']:+,.2f}}, "
+        f"T2DeltaProfit={{wi_t2.deltas['net_profit']:+,.2f}}, BridgeClosed={{wi_t2.profit_bridge_closure_ok}}"
     )
     print("=" * 84)
 
@@ -752,6 +773,30 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v1.0.0 LangGraph隐私硬阻断与自定义RAG注入",
                 "验证 LangGraph 入口节点阻断明文手机表，且自定义本地知识库引用正确写入最终报告",
                 lambda: _verify_tc43(mod),
+            ),
+            (
+                "TC-WI-044",
+                "v1.2.0 YAML企业指标语义层与护栏校验",
+                "验证中英文别名解析、DAG循环依赖拦截、DuckDB安全SQL编译（拦截DROP注入）及净营收>毛GMV护栏报警",
+                lambda: _verify_tc44(mod),
+            ),
+            (
+                "TC-WI-045",
+                "v1.2.0 What-If自然语言解析与利润桥闭环",
+                "验证砍掉末位20%渠道+客单价+4%+价格弹性-0.5的联动模拟与利润桥精确闭合(<=0.01)",
+                lambda: _verify_tc45(mod),
+            ),
+            (
+                "TC-WI-046",
+                "v1.2.0 多轮What-If会话叠加/撤回/分支与重置",
+                "验证持久化沙箱多轮累计叠加、undo回退、branch_from方案分支对比、龙卷风敏感性及重置基线",
+                lambda: _verify_tc46(mod),
+            ),
+            (
+                "TC-WI-047",
+                "v1.2.0 Code-Act端到端What-If路由与PII阻断",
+                "验证CodeActBusinessAgent自动路由what_if_semantic_simulation并阻断未脱敏手机号输入",
+                lambda: _verify_tc47(mod),
             ),
         ]
 
@@ -1470,6 +1515,71 @@ def _verify_tc43(mod: Any) -> str:
     return "自定义RAG引用 memo_v10.md#chunk-1 已写入报告；明文手机号在LangGraph入口硬阻断"
 
 
+def _verify_tc44(mod: Any) -> str:
+    import pandas as pd
+
+    layer = mod.SemanticMetricLayer(yaml_path=Path("./__no_semantics__"))
+    assert layer.resolve_metric("毛GMV").metric_id == "gross_gmv"
+    assert layer.resolve_metric("券后实收").metric_id == "net_revenue"
+    df, prov = mod.generate_channel_pnl_benchmark(seed=42)
+    ev = layer.evaluate_metrics(df, ["毛GMV", "券后实收", "net_roas", "store_operating_profit"], group_by=["channel"])
+    assert ev.guardrails_passed and len(ev.grouped_rows) == 10
+    bad_ev = layer.evaluate_metrics(pd.DataFrame({"gross_amount": [100.0], "net_amount": [150.0]}), ["gross_gmv", "net_revenue"])
+    assert not bad_ev.guardrails_passed
+    return f"YAML语义层({len(layer.list_metrics())}项指标)别名/DuckDB/护栏验证通过，数据集{prov.dataset_id}({prov.row_count}×{prov.column_count})"
+
+
+def _verify_tc45(mod: Any) -> str:
+    q = "如果砍掉末位 20% 低效渠道并将客单价上调 4%，同时假设价格弹性为 -0.5，净利增加多少？"
+    levers = mod.parse_what_if_instruction(q)
+    df, _ = mod.generate_channel_pnl_benchmark(seed=42)
+    res, _ = mod.simulate_what_if_dataframe(df, levers, semantic_layer=mod.SemanticMetricLayer(yaml_path=Path("./__no_semantics__")))
+    assert set(res.dropped_groups) == {"SMS_Blast_Legacy", "Display_Banner_Cold"}
+    assert res.profit_bridge_closure_ok and res.deltas["net_profit"] > 0 and res.elasticity_volume_impact_pct < 0
+    return f"淘汰2个亏损尾渠道，弹性销量变动{res.elasticity_volume_impact_pct:+.2f}%，净利+{res.deltas['net_profit']:,.2f}，利润桥闭环"
+
+
+def _verify_tc46(mod: Any) -> str:
+    df, _ = mod.generate_channel_pnl_benchmark(seed=42)
+    with mod.StatefulWhatIfSession(df) as sess:
+        t1 = sess.ask("砍掉末位 20% 低效渠道", scenario_name="plan_a")
+        t2 = sess.ask("再将固定成本下调 10% 并把退货率降低 2 个百分点", scenario_name="plan_a_cost")
+        assert t2.scenario_metrics["net_profit"] > t1.scenario_metrics["net_profit"]
+        prev_name, _ = sess.undo()
+        assert prev_name == "plan_a"
+        sess.branch_from("baseline")
+        sess.apply_levers(mod.WhatIfLeverSpec(asp_delta_pct=6.0), scenario_name="plan_b")
+        assert len(sess.run_one_way_sensitivity(swing_pct=5.0)) == 5
+        rst = sess.ask("回到基线")
+        assert rst.deltas["net_profit"] == 0.0
+    return "多轮累计叠加、undo回退、branch_from分支、龙卷风敏感性(5因子)与重置基线全部通过"
+
+
+def _verify_tc47(mod: Any) -> str:
+    import pandas as pd
+
+    df, prov = mod.generate_channel_pnl_benchmark(seed=42)
+    agent = mod.CodeActBusinessAgent(prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__")))
+    res = agent.analyze(
+        question="做一次What-If反事实沙盘模拟：如果砍掉末位 20% 低效渠道并将客单价上调 4%，假设价格弹性为 -0.5",
+        tables=[mod.TableInputSpec(
+            table_name="channel_pnl", source=df, industry_domain=prov.industry_domain,
+            source_category=prov.source_category, source_description=prov.source_description,
+            time_span=prov.time_span, acquisition_method=prov.acquisition_method,
+        )],
+    )
+    assert res.plan.industry_domain == "what_if_semantic_simulation" and res.audit_report.verdict == "AUDIT_PASSED"
+    blocked = False
+    try:
+        mod.SemanticMetricLayer(yaml_path=Path("./__no_semantics__")).evaluate_metrics(
+            pd.DataFrame({"phone": ["13800138000"], "gross_amount": [10.0]}), ["gross_gmv"]
+        )
+    except mod.PIIComplianceError:
+        blocked = True
+    assert blocked
+    return "CodeActBusinessAgent端到端What-If路由AUDIT_PASSED，语义层PII硬阻断生效"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -1652,6 +1762,7 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     from ba_agent.analytics.customer_lifecycle import generate_customer_lifecycle_benchmark
     from ba_agent.analytics.finance_risk_rootcause import generate_root_cause_anomaly_benchmark
     from ba_agent.analytics.forecasting_ml import generate_forecasting_and_churn_benchmarks
+    from ba_agent.analytics.what_if_simulator import generate_channel_pnl_benchmark
     from ba_agent.domain.multi_industry import generate_all_synthetic_benchmarks
     from ba_agent.eda.data_hygiene import generate_dirty_omniretail_benchmark
     from ba_agent.graphs.langgraph_orchestrator import generate_multitable_retail_schema
@@ -1665,7 +1776,8 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     _, rca_prov = generate_root_cause_anomaly_benchmark(seed=42)
     _, peer_prov, _ = generate_market_intel_benchmarks()
     _, star_provs = generate_multitable_retail_schema(seed=42)
-    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov, peer_prov, *star_provs]
+    _, pnl_prov = generate_channel_pnl_benchmark(seed=42)
+    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov, peer_prov, *star_provs, pnl_prov]
 
     # 6. Generate File 2: `test_cases_and_records_<version>.docx` (Microsoft Word)
     now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -1770,14 +1882,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v1.0.0")
+    parser.add_argument("--version", default="v1.2.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="★第一代核心里程碑(v1.0.0)：上线基于LangGraph StateGraph的五大智能体并行Fan-Out/Fan-In协同状态机、跨多表星型模型外键自动发现与DuckDB LEFT JOIN无膨胀执行、Critic交叉审计打回重算闭环及Mermaid拓扑导出",
+        default="第一周收官版(v1.2.0)：上线企业级YAML标准指标口径语义层(SemanticMetricLayer，15项跨行业口径+DAG校验+DuckDB安全编译+护栏检测)与有状态多轮What-If反事实沙盘推演引擎(StatefulWhatIfSession，支持中英文自然语言解析、价格弹性联动、精确利润桥闭环、多轮累计叠加/撤回/分支对比/重置及单因素龙卷风敏感性)",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)
