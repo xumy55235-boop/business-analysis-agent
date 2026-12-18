@@ -19,6 +19,7 @@
 | `v0.5.0` | `2026-12-15` | `41ada3a` | 第1周第3版迭代(v0.5.0)：上线SARIMAX/Holt-Winters季节性时间序列回测与置信带预测、LightGBM多因子销量回归与会员30天流失预警模型及TreeSHAP正负贡献度量化归因引擎 | **29/29 (100.0%)** |
 | `v0.6.0` | `2026-12-15` | `bf823b5` | 第1周第4版迭代(v0.6.0)：上线财务三表恒等勾稽与五因子杜邦ROE树状拆解、10,000次向量化蒙特卡洛NPV/IRR风险与Spearman敏感性模拟及Adtributor多维异动根因自动下钻引擎 | **34/34 (100.0%)** |
 | `v0.8.0` | `2026-12-18` | `44a2d6d` | 第1周第5版迭代(v0.8.0)：上线双模式Tavily联网情报与公开财报同行对标网关、支持MD/TXT/DOCX/PDF的中英双语Hybrid RAG(Okapi BM25+TF-IDF+RRF)、TAM/SAM/SOM市场空间测算及强制URL/#chunk-出处锚定审计引擎 | **38/38 (100.0%)** |
+| `v1.0.0` | `2026-12-18` | `726f722` | ★第一代核心里程碑(v1.0.0)：上线基于LangGraph StateGraph的五大智能体并行Fan-Out/Fan-In协同状态机、跨多表星型模型外键自动发现与DuckDB LEFT JOIN无膨胀执行、Critic交叉审计打回重算闭环及Mermaid拓扑导出 | **43/43 (100.0%)** |
 <!-- SUMMARY_TABLE_END -->
 
 ---
@@ -1193,3 +1194,38 @@ tests/test_v011_multi_industry_and_compliance.py::test_tc_fin_011_corporate_dcf_
 | `SYNTH_ANOMALY_CUBE_V6` | 全行业多维经营异动根因自动下钻 (Multi-Dimensional Adtributor Cube) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：192个多维切片(4大区×3渠道×4品类×4城市线级)的预期与实际营收立方体，预置华东×外卖渠道-58%断崖式异动（0隐私数据） | `192行×6列` (2026-W42 Expected vs Actual Multi-Dim Cube, 15508B) | `ba_agent.analytics.finance_risk_rootcause.generate_root_cause_anomaly_benchmark(seed=42)` | ✅ PASS |
 | `SYNTH_PEER_FILINGS_V8` | 现制饮品与连锁零售同行财报对标 (Synthetic Peer Filings Benchmark) | **Class-S: Illustrative Synthetic Peer Snapshot (Offline Reproducible)**：5家典型现制饮品连锁企业原型(数字化平价咖啡/精品第三空间/下沉平价茶饮/国风鲜奶茶/低价挑战者)的门店数、营收、毛利率、单店利润率与ROE对标表（0隐私数据） | `5行×8列` (FY2026 Illustrative Annual Benchmark, 624B) | `ba_agent.intel.market_rag.generate_market_intel_benchmarks()` | ✅ PASS |
 <!-- VERSION_END: v0.8.0 -->
+
+---
+
+<!-- VERSION_START: v1.0.0 -->
+## 版本快照：v1.0.0
+
+- **记录时间**：`2026-12-18 19:08:17 +0800`
+- **GitHub 仓库与 Tag**：[https://github.com/xumy55235-boop/business-analysis-agent/tree/v1.0.0](https://github.com/xumy55235-boop/business-analysis-agent/tree/v1.0.0) (Commit: `726f722`)
+- **本版核心演进摘要**：★第一代核心里程碑(v1.0.0)：上线基于LangGraph StateGraph的五大智能体并行Fan-Out/Fan-In协同状态机、跨多表星型模型外键自动发现与DuckDB LEFT JOIN无膨胀执行、Critic交叉审计打回重算闭环及Mermaid拓扑导出
+- **本版严格双文件交付清单（位于 `iterations/v1.0.0/`）**：
+  1. **源代码 + 提示词合一可直跑单文件（`.py`）**：`iterations/v1.0.0/source_and_prompts_v1.0.0.py` (SHA256: `b2b732de5ae2690b`，与仓库 `src/` 及 `prompts/` 100% 同步一致，已移出仓库隔离直跑验证通过)
+  2. **测试用例 + 测试记录 + 数据合规审计（Word `.docx`）**：`iterations/v1.0.0/test_cases_and_records_v1.0.0.docx` (SHA256: `53a682001a61da4a`，测试通过率 **43/43 = 100.0%**)
+- **同步工作流文件位置**：
+  - 仓库内：`workflows/business_analysis_workflow.yaml` 及 `workflows/run_iteration_pipeline.ps1`
+  - `Gemini` 文件夹独立文件：`商业分析智能体_工作流文件.yaml`
+
+### `v1.0.0` 数据来源、规模、获取方式与隐私脱敏台账摘要
+
+| 数据集标识 | 覆盖行业场景 | 数据来源类别与说明 | 数据规模 | 获取方式 | PII 隐私扫描 |
+| :--- | :--- | :--- | :--- | :--- | :---: |
+| `SYNTH_RETAIL_STORES_V1` | 连锁新零售与现制饮品 (Chain Retail & F&B) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：基于公开连锁饮品行业店龄与单店杯量分布生成的 60 家虚拟门店经营台账（零真实门店或个人数据） | `60行×7列` (2025-Q3 vs 2026-Q3 (12-Month YoY Window), 4311B) | `ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_ECOM_CHANNELS_V1` | 平台电商与全渠道增长 (E-Commerce & Omnichannel Growth) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：涵盖短视频直播、搜索SEM、私域小程序等 6 大渠道的曝光、点击、毛GMV、退货率与投放花费汇总表（零用户明细） | `6行×8列` (2026-11 Single Month Campaign Summary, 597B) | `ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_SAAS_ACCOUNTS_V1` | 互联网与 SaaS 订阅经济 (SaaS & Subscription) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：80 个纯虚拟企业订阅编号（ENT-HASH-XXXX）的期初 MRR、增购与流失仿真队列（零真实企业或联系人信息） | `80行×5列` (2026-Q3 Subscription Cohort, 4988B) | `ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_DIRTY_ORDERS_V2` | 全渠道连锁零售与电商订单流水 (Omnichannel Retail & Order Hygiene) | **Class-S: Programmatic Synthetic Simulation (seed=42, Salted SHA-256 IDs)**：含预置重复主键(35条)、缺失/非法日期(12条)、异常负金额/负数量废单(18条)及大额团单离群值(10条)的1,200行脏数据基准集 | `1200行×9列` (2026-07-01 to 2026-09-30 (2026-Q3 Daily Orders), 222476B) | `ba_agent.eda.data_hygiene.generate_dirty_omniretail_benchmark(seed=42)` | ✅ PASS |
+| `SYNTH_CUSTOMER_LIFECYCLE_V3` | 全行业高频会员生命周期与私域复购 (Customer Lifecycle, Cohort & RFM) | **Class-S: Programmatic Synthetic Simulation (seed=42, Salted SHA-256 IDs)**：覆盖600名脱敏会员、6个获客月度同期群(2026-04至2026-09)及5类典型用户画像的多期消费复购仿真流水（0真实隐私数据） | `2907行×7列` (2026-04-01 to 2026-09-28 (6-Month Multi-Cohort Window), 478034B) | `ba_agent.analytics.customer_lifecycle.generate_customer_lifecycle_benchmark(seed=42)` | ✅ PASS |
+| `SYNTH_AB_COUPON_EXP_V4` | 全渠道营销因果实验 (Marketing A/B Test — Skewed Spend & Conversion) | **Class-S: Programmatic Synthetic Simulation (seed=42, Salted SHA-256 IDs)**：1,600名脱敏用户的下午茶定向搭售券A/B实验数据（对照组/实验组各800人，含右偏客单价与转化标记，0隐私数据） | `1600行×4列` (2026-10-01 to 2026-10-14 (14-Day Randomized Experiment), 166532B) | `ba_agent.analytics.causal_inference.generate_causal_ab_and_did_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_STORE_DID_PANEL_V4` | 连锁零售加密开店分流双重差分评估 (Store Cannibalization DID Panel) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：120家存量老店(40家500m内新开加密姐妹店暴露组 vs 80家未受影响对照组)前后两期240行面板数据，内置+6%季节旺季混杂与-14%真实分流效应 | `240行×5列` (2026-Q2 (Pre) vs 2026-Q3 (Post) Balanced Store Panel, 12372B) | `ba_agent.analytics.causal_inference.generate_causal_ab_and_did_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_DAILY_DEMAND_V5` | 零售门店日度销量多因子预测 (Daily Store Demand Time-Series & Weather/Promo) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：180天门店日度杯量与星期效应、节假日、气温、降雨量及促销折扣多因子仿真序列（0个人数据） | `180行×9列` (2026-04-01 to 2026-09-27 (180-Day Daily Series), 14172B) | `ba_agent.analytics.forecasting_ml.generate_forecasting_and_churn_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_CHURN_FEATURES_V5` | 全行业会员30天流失预警与SHAP归因 (Customer Churn Prediction & SHAP) | **Class-S: Programmatic Synthetic Simulation (seed=42, Salted SHA-256 IDs)**：800名加盐SHA-256脱敏会员的近90天频次、距今未购天数、补贴依赖度、客诉次数与30天流失标签（0隐私数据） | `800行×7列` (2026-Q3 90-Day Behavioral Snapshot, 96132B) | `ba_agent.analytics.forecasting_ml.generate_forecasting_and_churn_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_ANOMALY_CUBE_V6` | 全行业多维经营异动根因自动下钻 (Multi-Dimensional Adtributor Cube) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：192个多维切片(4大区×3渠道×4品类×4城市线级)的预期与实际营收立方体，预置华东×外卖渠道-58%断崖式异动（0隐私数据） | `192行×6列` (2026-W42 Expected vs Actual Multi-Dim Cube, 15508B) | `ba_agent.analytics.finance_risk_rootcause.generate_root_cause_anomaly_benchmark(seed=42)` | ✅ PASS |
+| `SYNTH_PEER_FILINGS_V8` | 现制饮品与连锁零售同行财报对标 (Synthetic Peer Filings Benchmark) | **Class-S: Illustrative Synthetic Peer Snapshot (Offline Reproducible)**：5家典型现制饮品连锁企业原型(数字化平价咖啡/精品第三空间/下沉平价茶饮/国风鲜奶茶/低价挑战者)的门店数、营收、毛利率、单店利润率与ROE对标表（0隐私数据） | `5行×8列` (FY2026 Illustrative Annual Benchmark, 624B) | `ba_agent.intel.market_rag.generate_market_intel_benchmarks()` | ✅ PASS |
+| `SYNTH_DIM_STORES_V10` | 多表星型模型维度表：门店档案 (Star Schema Dimension) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：15家虚拟门店的城市线级、店型(快取/旗舰/联营)与月租金维度表（主键 store_id，0隐私） | `15行×4列` (2026-10 Static Dimension Snapshot, 907B) | `ba_agent.graphs.langgraph_orchestrator.generate_multitable_retail_schema(seed=42)` | ✅ PASS |
+| `SYNTH_DIM_COUPONS_V10` | 多表星型模型维度表：营销券活动 (Star Schema Dimension) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：4类营销券(无券/9.9周券/下午茶/会员85折)折扣率维度表（主键 coupon_id，0隐私） | `4行×3列` (2026-10 Active Campaigns, 329B) | `ba_agent.graphs.langgraph_orchestrator.generate_multitable_retail_schema(seed=42)` | ✅ PASS |
+| `SYNTH_FACT_ORDERS_V10` | 多表星型模型事实表：订单流水 (Star Schema Fact) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：300条含外键 store_id 与 coupon_id 的订单事实表，用于验证自动多表 DuckDB LEFT JOIN 无笛卡尔积膨胀（0隐私） | `300行×7列` (2026-10-01 to 2026-10-28, 28044B) | `ba_agent.graphs.langgraph_orchestrator.generate_multitable_retail_schema(seed=42)` | ✅ PASS |
+<!-- VERSION_END: v1.0.0 -->
