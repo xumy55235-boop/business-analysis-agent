@@ -13,7 +13,7 @@ from __future__ import annotations
 import html as html_lib
 
 
-def render_workbench_html(*, api_version: str = "2.2.0") -> str:
+def render_workbench_html(*, api_version: str = "2.3.0") -> str:
     """Render the self-contained Three-Pane Morphology A Web Workbench HTML."""
     ver = html_lib.escape(api_version)
     return f"""<!DOCTYPE html>
@@ -178,15 +178,37 @@ def render_workbench_html(*, api_version: str = "2.2.0") -> str:
       font-family: inherit; font-size: 13px;
     }}
 
-    /* Right Pane: Tabs, Plotly Canvas, Export Bar */
+    /* Right Pane: Tabs, Plotly Canvas, What-If Sliders, Pinboard, Export Bar */
+    .workspace {{
+      display: grid; grid-template-columns: 280px 1fr 480px; flex: 1; min-height: 0; overflow: hidden;
+    }}
     .tabs {{
-      display: flex; border-bottom: 1px solid var(--border); background: var(--bg-muted); padding: 0 10px;
+      display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: var(--bg-muted); padding: 0 8px;
     }}
     .tab-btn {{
-      padding: 11px 14px; font-size: 12px; font-weight: 700; border: none; background: transparent;
+      padding: 9px 10px; font-size: 11.5px; font-weight: 700; border: none; background: transparent;
       color: var(--text-muted); cursor: pointer; border-bottom: 2.5px solid transparent;
     }}
     .tab-btn.active {{ color: var(--accent); border-bottom-color: var(--accent-2); }}
+    .tab-badge {{
+      display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 999px;
+      font-size: 10px; background: var(--accent-2); color: #FFFFFF;
+    }}
+    .slider-panel {{
+      background: var(--bg-muted); border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px; margin-bottom: 12px;
+    }}
+    .slider-row {{
+      display: grid; grid-template-columns: 128px 1fr 56px; align-items: center; gap: 8px;
+      margin-bottom: 8px; font-size: 11.5px;
+    }}
+    .slider-row input[type="range"] {{ width: 100%; accent-color: var(--accent-2); cursor: pointer; }}
+    .slider-val {{ text-align: right; font-weight: 700; color: var(--accent); }}
+    .chart-header {{
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;
+    }}
+    .btn-xs {{ padding: 3px 8px; font-size: 11px; border-radius: 6px; }}
+    .pinboard-grid {{ display: grid; grid-template-columns: 1fr; gap: 12px; }}
     .tab-panel {{ display: none; }}
     .tab-panel.active {{ display: block; }}
     .chart-card {{
@@ -305,16 +327,96 @@ def render_workbench_html(*, api_version: str = "2.2.0") -> str:
         </div>
       </section>
 
-      <!-- Right Pane: Plotly Canvas, Hygiene Table, Report Preview & 4-Format Export -->
+      <!-- Right Pane: Plotly Canvas, What-If Sliders, Executive Pinboard, Hygiene & Export -->
       <aside id="pane-right" class="pane">
         <div class="tabs">
-          <button class="tab-btn active" data-tab="charts" type="button">动态图表画布</button>
-          <button class="tab-btn" data-tab="metrics" type="button">清洗对账与指标</button>
-          <button class="tab-btn" data-tab="report" type="button">高管报告预览</button>
+          <button class="tab-btn active" data-tab="charts" type="button">图表画布</button>
+          <button class="tab-btn" data-tab="whatif" type="button">What-If 沙盘</button>
+          <button class="tab-btn" data-tab="pinboard" type="button">高管大屏 <span id="pin-count" class="tab-badge">0</span></button>
+          <button class="tab-btn" data-tab="metrics" type="button">清洗对账</button>
+          <button class="tab-btn" data-tab="report" type="button">报告预览</button>
         </div>
         <div class="pane-scroll">
           <div id="tab-charts" class="tab-panel active">
-            <div id="charts-container" style="font-size:12px;color:var(--text-muted)">运行分析后，此处将实时渲染高管级交互式 Plotly 图表。</div>
+            <div id="charts-container" style="font-size:12px;color:var(--text-muted)">运行分析后，此处将实时渲染高管级交互式 Plotly 图表，并可一键固定至高管大屏。</div>
+          </div>
+          <div id="tab-whatif" class="tab-panel">
+            <div class="slider-panel">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+                <strong style="font-size:12.5px;">交互式经营杠杆与估值沙盘</strong>
+                <div style="display:flex;gap:6px;">
+                  <button id="btn-reset-whatif" class="btn btn-xs" type="button">重置</button>
+                  <button id="btn-run-whatif" class="btn btn-primary btn-xs" type="button">重算沙盘</button>
+                </div>
+              </div>
+              <div class="slider-row">
+                <label for="slider-asp">客单价 (ASP)</label>
+                <input id="slider-asp" type="range" min="-20" max="25" step="1" value="4" />
+                <span id="val-asp" class="slider-val">+4%</span>
+              </div>
+              <div class="slider-row">
+                <label for="slider-volume">销量 / 杯量</label>
+                <input id="slider-volume" type="range" min="-25" max="30" step="1" value="0" />
+                <span id="val-volume" class="slider-val">0%</span>
+              </div>
+              <div class="slider-row">
+                <label for="slider-drop">淘汰末位渠道</label>
+                <input id="slider-drop" type="range" min="0" max="40" step="10" value="20" />
+                <span id="val-drop" class="slider-val">20%</span>
+              </div>
+              <div class="slider-row">
+                <label for="slider-return">退货率变化</label>
+                <input id="slider-return" type="range" min="-8" max="8" step="1" value="0" />
+                <span id="val-return" class="slider-val">0pp</span>
+              </div>
+              <div class="slider-row">
+                <label for="slider-marketing">营销投流费</label>
+                <input id="slider-marketing" type="range" min="-40" max="40" step="5" value="0" />
+                <span id="val-marketing" class="slider-val">0%</span>
+              </div>
+              <div class="slider-row">
+                <label for="slider-fixed">租金 / 固定成本</label>
+                <input id="slider-fixed" type="range" min="-30" max="30" step="2" value="-10" />
+                <span id="val-fixed" class="slider-val">-10%</span>
+              </div>
+              <div class="slider-row">
+                <label for="slider-wacc">折现率 WACC</label>
+                <input id="slider-wacc" type="range" min="6" max="18" step="0.5" value="10" />
+                <span id="val-wacc" class="slider-val">10.0%</span>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;margin-top:6px;">
+                <label for="select-elasticity">价格弹性联动系数：</label>
+                <select id="select-elasticity" class="search-input" style="width:150px;margin:0;padding:4px 6px;">
+                  <option value="-0.5" selected>-0.5 (温和弹性)</option>
+                  <option value="0">0.0 (无弹性)</option>
+                  <option value="-0.8">-0.8 (敏感弹性)</option>
+                </select>
+              </div>
+            </div>
+            <div id="whatif-kpi-strip" class="kpi-grid"></div>
+            <div class="chart-card">
+              <div class="chart-header">
+                <strong style="font-size:12px;">利润桥瀑布图 (Profit Bridge)</strong>
+                <button id="btn-pin-whatif-wf" class="btn btn-xs" type="button">📌 固定至大屏</button>
+              </div>
+              <div id="whatif-waterfall-plot" class="plotly-host" style="min-height:280px;"></div>
+            </div>
+            <div class="chart-card">
+              <div class="chart-header">
+                <strong style="font-size:12px;">单因素敏感性龙卷风图 (Tornado)</strong>
+                <button id="btn-pin-whatif-tor" class="btn btn-xs" type="button">📌 固定至大屏</button>
+              </div>
+              <div id="whatif-tornado-plot" class="plotly-host" style="min-height:280px;"></div>
+            </div>
+          </div>
+          <div id="tab-pinboard" class="tab-panel">
+            <div class="section-title">
+              <span>自定义高管经营大屏 (SQLite 持久化)</span>
+              <span id="pinboard-status" style="font-size:11px;">支持多轮图表跨会话拼装</span>
+            </div>
+            <div id="pinboard-grid" class="pinboard-grid">
+              <div style="font-size:12px;color:var(--text-muted)">尚未固定图表。点击任意图表右上角的“📌 固定至大屏”即可拼装高管看板。</div>
+            </div>
           </div>
           <div id="tab-metrics" class="tab-panel">
             <div class="section-title"><span>实算核心 KPI</span></div>
@@ -361,6 +463,8 @@ def render_workbench_html(*, api_version: str = "2.2.0") -> str:
       sessions: [],
       demos: [],
       metrics: [],
+      pinnedCharts: [],
+      lastWhatIfCharts: {{ waterfall: null, tornado: null }},
       pendingPiiFile: null,
       theme: "light",
     }};
@@ -389,7 +493,14 @@ def render_workbench_html(*, api_version: str = "2.2.0") -> str:
         document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
         document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
         btn.classList.add("active");
-        document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+        const tabName = btn.dataset.tab;
+        document.getElementById("tab-" + tabName).classList.add("active");
+        if (tabName === "whatif" && !state.lastWhatIfCharts.waterfall) {{
+          runWhatIfSliders();
+        }}
+        if (tabName === "pinboard") {{
+          renderPinboard();
+        }}
       }});
     }});
 
@@ -504,11 +615,152 @@ def render_workbench_html(*, api_version: str = "2.2.0") -> str:
       state.sessionId = sid;
       const r = await fetch(`/api/v1/sessions/${{sid}}`);
       const sess = await r.json();
+      state.pinnedCharts = sess.pinned_charts || [];
       document.getElementById("active-session-badge").textContent = `${{sess.title}} (${{sid}})`;
+      document.getElementById("pin-count").textContent = String(state.pinnedCharts.length);
       renderSessions();
       renderTablePills(sess.tables || []);
       renderExports(sess.exports || []);
+      renderPinboard();
     }}
+
+    async function pinChartToDashboard(chartObj) {{
+      if (!state.sessionId || !chartObj) return;
+      const cid = (chartObj.chart_id || "chart") + "_" + Date.now();
+      const payload = {{
+        chart_id: cid,
+        chart_type: chartObj.chart_type || "custom",
+        title: chartObj.title || "高管看板图表",
+        figure_json: chartObj.figure_json,
+        insights: chartObj.insights || [],
+      }};
+      const r = await fetch(`/api/v1/sessions/${{state.sessionId}}/pinned-charts/add`, {{
+        method: "POST",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify(payload),
+      }});
+      if (r.ok) {{
+        const updated = await r.json();
+        state.pinnedCharts = updated.pinned_charts || [];
+        document.getElementById("pin-count").textContent = String(state.pinnedCharts.length);
+        renderPinboard();
+      }}
+    }}
+
+    async function unpinChartFromDashboard(chartId) {{
+      if (!state.sessionId) return;
+      const r = await fetch(`/api/v1/sessions/${{state.sessionId}}/pinned-charts/${{encodeURIComponent(chartId)}}`, {{
+        method: "DELETE",
+      }});
+      if (r.ok) {{
+        const updated = await r.json();
+        state.pinnedCharts = updated.pinned_charts || [];
+        document.getElementById("pin-count").textContent = String(state.pinnedCharts.length);
+        renderPinboard();
+      }}
+    }}
+
+    function renderPinboard() {{
+      const grid = document.getElementById("pinboard-grid");
+      document.getElementById("pin-count").textContent = String(state.pinnedCharts.length);
+      if (!state.pinnedCharts.length) {{
+        grid.innerHTML = `<div style="font-size:12px;color:var(--text-muted)">尚未固定图表。点击任意图表右上角的“📌 固定至大屏”即可拼装高管看板。</div>`;
+        return;
+      }}
+      grid.innerHTML = "";
+      state.pinnedCharts.forEach((ch, idx) => {{
+        const card = document.createElement("div");
+        card.className = "chart-card pinned-card";
+        card.dataset.chartId = ch.chart_id;
+        const plotId = "pinned_plot_" + idx + "_" + Date.now();
+        card.innerHTML =
+          `<div class="chart-header">` +
+          `<strong style="font-size:12px;">${{escapeHtml(ch.title)}}</strong>` +
+          `<button class="btn btn-xs btn-danger btn-unpin" type="button">移除固定</button>` +
+          `</div>` +
+          `<div id="${{plotId}}" class="plotly-host" style="min-height:260px;"></div>`;
+        card.querySelector(".btn-unpin").onclick = () => unpinChartFromDashboard(ch.chart_id);
+        grid.appendChild(card);
+        if (window.Plotly && ch.figure_json) {{
+          const fig = JSON.parse(ch.figure_json);
+          window.Plotly.newPlot(plotId, fig.data || [], fig.layout || {{}}, {{ responsive: true, displayModeBar: false }});
+        }}
+      }});
+    }}
+
+    function updateSliderLabels() {{
+      const fmtSigned = (v, suffix) => (Number(v) > 0 ? "+" : "") + v + suffix;
+      document.getElementById("val-asp").textContent = fmtSigned(document.getElementById("slider-asp").value, "%");
+      document.getElementById("val-volume").textContent = fmtSigned(document.getElementById("slider-volume").value, "%");
+      document.getElementById("val-drop").textContent = document.getElementById("slider-drop").value + "%";
+      document.getElementById("val-return").textContent = fmtSigned(document.getElementById("slider-return").value, "pp");
+      document.getElementById("val-marketing").textContent = fmtSigned(document.getElementById("slider-marketing").value, "%");
+      document.getElementById("val-fixed").textContent = fmtSigned(document.getElementById("slider-fixed").value, "%");
+      document.getElementById("val-wacc").textContent = Number(document.getElementById("slider-wacc").value).toFixed(1) + "%";
+    }}
+
+    let whatIfTimer = null;
+    async function runWhatIfSliders() {{
+      if (!state.sessionId) return;
+      updateSliderLabels();
+      const elVal = Number(document.getElementById("select-elasticity").value);
+      const payload = {{
+        asp_delta_pct: Number(document.getElementById("slider-asp").value),
+        volume_delta_pct: Number(document.getElementById("slider-volume").value),
+        drop_bottom_n_pct_groups: Number(document.getElementById("slider-drop").value),
+        return_rate_delta_pct_pts: Number(document.getElementById("slider-return").value),
+        marketing_spend_delta_pct: Number(document.getElementById("slider-marketing").value),
+        fixed_cost_delta_pct: Number(document.getElementById("slider-fixed").value),
+        wacc_pct: Number(document.getElementById("slider-wacc").value),
+        price_elasticity: elVal === 0 ? null : elVal,
+      }};
+      const r = await fetch(`/api/v1/sessions/${{state.sessionId}}/what-if`, {{
+        method: "POST",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify(payload),
+      }});
+      if (!r.ok) return;
+      const d = await r.json();
+      const dcf = d.dcf_valuation || {{}};
+      document.getElementById("whatif-kpi-strip").innerHTML =
+        `<div class="kpi-tile"><div class="lbl">情景净利 (RMB)</div><div class="val">${{Number(d.scenario_metrics.net_profit).toLocaleString()}}</div></div>` +
+        `<div class="kpi-tile"><div class="lbl">净利增量 Delta</div><div class="val" style="color:${{d.deltas.net_profit >= 0 ? 'var(--emerald)' : 'var(--coral)'}}">${{d.deltas.net_profit >= 0 ? '+' : ''}}${{Number(d.deltas.net_profit).toLocaleString()}}</div></div>` +
+        `<div class="kpi-tile"><div class="lbl">DCF 估值 NPV (WACC=${{dcf.wacc_pct}}%)</div><div class="val">${{Number(dcf.npv || 0).toLocaleString()}}</div></div>` +
+        `<div class="kpi-tile"><div class="lbl">利润桥闭环 / 决策</div><div class="val" style="font-size:13px;">${{d.profit_bridge_closure_ok ? 'PASS' : 'FAIL'}} · ${{escapeHtml(dcf.decision || '')}}</div></div>`;
+
+      state.lastWhatIfCharts.waterfall = d.waterfall_chart;
+      state.lastWhatIfCharts.tornado = d.tornado_chart;
+      if (window.Plotly) {{
+        const wf = JSON.parse(d.waterfall_chart.figure_json);
+        window.Plotly.newPlot("whatif-waterfall-plot", wf.data || [], wf.layout || {{}}, {{ responsive: true, displayModeBar: false }});
+        const tor = JSON.parse(d.tornado_chart.figure_json);
+        window.Plotly.newPlot("whatif-tornado-plot", tor.data || [], tor.layout || {{}}, {{ responsive: true, displayModeBar: false }});
+      }}
+    }}
+
+    ["slider-asp", "slider-volume", "slider-drop", "slider-return", "slider-marketing", "slider-fixed", "slider-wacc"].forEach((id) => {{
+      const el = document.getElementById(id);
+      el.addEventListener("input", () => {{
+        updateSliderLabels();
+        clearTimeout(whatIfTimer);
+        whatIfTimer = setTimeout(runWhatIfSliders, 120);
+      }});
+      el.addEventListener("change", runWhatIfSliders);
+    }});
+    document.getElementById("select-elasticity").addEventListener("change", runWhatIfSliders);
+    document.getElementById("btn-run-whatif").addEventListener("click", runWhatIfSliders);
+    document.getElementById("btn-reset-whatif").addEventListener("click", () => {{
+      document.getElementById("slider-asp").value = 0;
+      document.getElementById("slider-volume").value = 0;
+      document.getElementById("slider-drop").value = 0;
+      document.getElementById("slider-return").value = 0;
+      document.getElementById("slider-marketing").value = 0;
+      document.getElementById("slider-fixed").value = 0;
+      document.getElementById("slider-wacc").value = 10;
+      runWhatIfSliders();
+    }});
+    document.getElementById("btn-pin-whatif-wf").addEventListener("click", () => pinChartToDashboard(state.lastWhatIfCharts.waterfall));
+    document.getElementById("btn-pin-whatif-tor").addEventListener("click", () => pinChartToDashboard(state.lastWhatIfCharts.tornado));
 
     function renderTablePills(tables) {{
       const wrap = document.getElementById("table-pills");
@@ -603,7 +855,14 @@ def render_workbench_html(*, api_version: str = "2.2.0") -> str:
       card.className = "chart-card";
       const plotId = "plot_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
       const insHtml = (chartPayload.insights || []).map((i) => `<li>${{escapeHtml(i)}}</li>`).join("");
-      card.innerHTML = `<div style="font-weight:700;font-size:12.5px;margin-bottom:6px;">${{escapeHtml(chartPayload.title)}}</div><div id="${{plotId}}" class="plotly-host"></div><ul style="font-size:11.5px;margin:8px 0 0 18px;color:var(--text-secondary)">${{insHtml}}</ul>`;
+      card.innerHTML =
+        `<div class="chart-header">` +
+        `<strong style="font-size:12.5px;">${{escapeHtml(chartPayload.title)}}</strong>` +
+        `<button class="btn btn-xs btn-pin-chart" type="button">📌 固定至大屏</button>` +
+        `</div>` +
+        `<div id="${{plotId}}" class="plotly-host"></div>` +
+        `<ul style="font-size:11.5px;margin:8px 0 0 18px;color:var(--text-secondary)">${{insHtml}}</ul>`;
+      card.querySelector(".btn-pin-chart").onclick = () => pinChartToDashboard(chartPayload);
       hostWrap.appendChild(card);
       if (window.Plotly) {{
         const fig = JSON.parse(chartPayload.figure_json);

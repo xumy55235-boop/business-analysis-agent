@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v2.2.0",
-    [string]$Summary = "【形态A核心成型】(v2.2.0)：上线三栏式现代化深浅双主题Web商业分析工作台App前端（左栏SQLite会话+五大行业一键演示舱+可检索指标词典+Gemini4模型面板；中栏拖拽上传+实时Zero-PII拦截与一键SHA-256脱敏弹窗+透明Code-Act代码流对话；右栏离线Plotly动态画布+清洗对账+报告预览+四格式一键导出栏），并通过Playwright Chromium真实浏览器端到端验收"
+    [string]$Version = "v2.3.0",
+    [string]$Summary = "【形态A高阶交互】(v2.3.0)：右侧画布新增7维可视化What-If经营参数滑块沙盘（ASP/销量/淘汰末位渠道/退货率/投流费/固定成本/WACC折现率实时拖动联动重算利润桥瀑布图、龙卷风敏感性图与DCF净现值）及一键固定(Pin)高管自定义经营大屏（跨刷新SQLite持久化），并通过Playwright Chromium真实浏览器端到端验收"
 )
 
 $ErrorActionPreference = "Stop"

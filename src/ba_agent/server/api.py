@@ -51,6 +51,7 @@ from ba_agent.compliance.redaction_gateway import (
     preview_dataframe_pii_redaction,
 )
 from ba_agent.config import AgentSettings
+from ba_agent.domain.multi_industry import compute_dcf_valuation
 from ba_agent.eda.data_hygiene import generate_dirty_omniretail_benchmark
 from ba_agent.export.deliverables import (
     ExportBundleRequest,
@@ -96,6 +97,15 @@ class WhatIfRequestPayload(BaseModel):
     fixed_cost_delta_pct: float = 0.0
     return_rate_delta_pct_pts: float = 0.0
     subsidy_rate_delta_pct_pts: float = 0.0
+    wacc_pct: float = 10.0
+
+
+class PinChartItemPayload(BaseModel):
+    chart_id: str
+    chart_type: str = "custom"
+    title: str
+    figure_json: str
+    insights: list[str] = Field(default_factory=list)
 
 
 class ExportRequestPayload(BaseModel):
@@ -374,7 +384,7 @@ def _api_get_plotly_js() -> str:
 def create_app(
     workspace_dir: str | Path | None = None,
     *,
-    api_version: str = "2.2.0",
+    api_version: str = "2.3.0",
 ) -> FastAPI:
     """Create the FastAPI async streaming application shared by Morphology A & B."""
     ws_path = Path(workspace_dir) if workspace_dir else Path("./.ba_agent_workspace")
@@ -493,6 +503,25 @@ def create_app(
             return store.update_pinned_charts(session_id, payload.pinned_charts)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/v1/sessions/{session_id}/pinned-charts/add")
+    def add_pinned_chart(session_id: str, payload: PinChartItemPayload) -> dict[str, Any]:
+        try:
+            sess = store.get_session(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        existing = [c for c in sess["pinned_charts"] if c.get("chart_id") != payload.chart_id]
+        existing.append(payload.model_dump())
+        return store.update_pinned_charts(session_id, existing)
+
+    @app.delete("/api/v1/sessions/{session_id}/pinned-charts/{chart_id}")
+    def remove_pinned_chart(session_id: str, chart_id: str) -> dict[str, Any]:
+        try:
+            sess = store.get_session(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        remaining = [c for c in sess["pinned_charts"] if c.get("chart_id") != chart_id]
+        return store.update_pinned_charts(session_id, remaining)
 
     @app.post("/api/v1/sessions/{session_id}/load-demo")
     def load_demo(session_id: str, payload: LoadDemoPayload) -> dict[str, Any]:
@@ -709,6 +738,17 @@ def create_app(
             turn.scenario_metrics["net_profit"],
         )
         tor_chart = build_sensitivity_tornado_chart(tornado_df)
+        # Dynamic 5-year DCF valuation linked to scenario annual net profit & WACC slider
+        wacc_dec = max(0.04, min(0.30, payload.wacc_pct / 100.0))
+        term_g = min(0.03, wacc_dec - 0.01)
+        base_fcf = max(500_000.0, float(turn.scenario_metrics["net_profit"]) * 0.85)
+        projected_fcfs = [round(base_fcf * ((1.10) ** yr), 2) for yr in range(5)]
+        dcf_res = compute_dcf_valuation(
+            initial_investment=5_000_000.0,
+            projected_fcfs=projected_fcfs,
+            wacc=wacc_dec,
+            terminal_growth_rate=term_g,
+        )
         return {
             "dataset_id": dataset_id,
             "baseline_metrics": turn.baseline_metrics,
@@ -718,6 +758,13 @@ def create_app(
             "profit_bridge_closure_ok": turn.profit_bridge_closure_ok,
             "dropped_groups": list(turn.dropped_groups),
             "elasticity_volume_impact_pct": turn.elasticity_volume_impact_pct,
+            "dcf_valuation": {
+                "wacc_pct": round(wacc_dec * 100.0, 2),
+                "terminal_growth_pct": round(term_g * 100.0, 2),
+                "enterprise_value": dcf_res.enterprise_value,
+                "npv": dcf_res.npv,
+                "decision": "GO (NPV > 0)" if dcf_res.npv > 0 else "NO-GO (NPV <= 0)",
+            },
             "summary_markdown": turn.summary_markdown,
             "waterfall_chart": {
                 "chart_id": wf_chart.chart_id,

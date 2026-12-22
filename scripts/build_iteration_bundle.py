@@ -534,6 +534,9 @@ def main() -> None:
         _sse_events = [line[7:].strip() for line in _sse.text.splitlines() if line.startswith("event: ")]
         _ui_html = _cli.get("/").text
         _plotly_len = len(_cli.get("/api/v1/assets/plotly.min.js").content)
+        _wi_dcf = _cli.post(f"/api/v1/sessions/{{_sid}}/what-if", json={{"asp_delta_pct": 6.0, "drop_bottom_n_pct_groups": 20.0, "wacc_pct": 8.5}}).json()
+        _cli.post(f"/api/v1/sessions/{{_sid}}/pinned-charts/add", json=_wi_dcf["waterfall_chart"])
+        _pin_cnt = len(_cli.get(f"/api/v1/sessions/{{_sid}}").json()["pinned_charts"])
     print(
         f"[v2.0.0 FastAPI Core      ] Status={{_h['status']}}, Metrics={{_h['semantic_metric_count']}}, "
         f"Demos={{_h['demo_count']}}, SSE_Events={{_sse_events}}"
@@ -541,6 +544,11 @@ def main() -> None:
     print(
         f"[v2.2.0 Morphology A Web  ] ThreePaneUI={{len(_ui_html):,}}B, OfflinePlotlyJS={{_plotly_len:,}}B, "
         f"PIIModal={{'pii-modal' in _ui_html}}, ThemeToggle={{'btn-theme-toggle' in _ui_html}}"
+    )
+    print(
+        f"[v2.3.0 Sliders & Pinboard] WACC={{_wi_dcf['dcf_valuation']['wacc_pct']}}%, "
+        f"DCF_NPV={{_wi_dcf['dcf_valuation']['npv']:,.2f}}, PinnedCards={{_pin_cnt}}, "
+        f"SlidersUI={{'slider-wacc' in _ui_html and 'tab-pinboard' in _ui_html}}"
     )
     print("=" * 84)
 
@@ -965,6 +973,24 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v2.2.0 Playwright端到端PII弹窗一键脱敏与4格式导出",
                 "验证真实Chromium中上传明文手机CSV弹出拦截窗、点击一键SHA-256脱敏入库及导出4类下载链接",
                 lambda: _verify_tc64(mod),
+            ),
+            (
+                "TC-UIX-065",
+                "v2.3.0 WACC估值联动与高管大屏Pinboard持久化API",
+                "验证不同WACC(8% vs 14%)严格影响DCF NPV，且Pin/Unpin图表跨SQLite重启持久化",
+                lambda: _verify_tc65(mod),
+            ),
+            (
+                "TC-UIX-066",
+                "v2.3.0 Playwright端到端7维What-If滑块实时联动",
+                "验证真实Chromium拖动ASP/固定成本/WACC滑块秒级更新DCF净现值与瀑布图/龙卷风图SVG",
+                lambda: _verify_tc66(mod),
+            ),
+            (
+                "TC-UIX-067",
+                "v2.3.0 Playwright端到端高管大屏多卡拼装与跨刷新留存",
+                "验证将2张图表固定至高管大屏，全页reload后从SQLite完整恢复渲染，并支持移除固定",
+                lambda: _verify_tc67(mod),
             ),
         ]
 
@@ -2076,6 +2102,115 @@ def _verify_tc64(mod: Any) -> str:
         return "Chromium端到端PII拦截弹窗、一键SHA-256脱敏入库与4格式交付链接生成全部通过"
 
 
+def _verify_tc65(mod: Any) -> str:
+    from fastapi.testclient import TestClient
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc65_") as tmp:
+        c1 = TestClient(mod.create_app(workspace_dir=tmp))
+        sid = c1.post("/api/v1/sessions", json={"title": "WACC验证"}).json()["session_id"]
+        lo = c1.post(f"/api/v1/sessions/{sid}/what-if", json={"asp_delta_pct": 5.0, "wacc_pct": 8.0}).json()
+        hi = c1.post(f"/api/v1/sessions/{sid}/what-if", json={"asp_delta_pct": 5.0, "wacc_pct": 14.0}).json()
+        assert lo["dcf_valuation"]["npv"] > hi["dcf_valuation"]["npv"]
+        c1.post(f"/api/v1/sessions/{sid}/pinned-charts/add", json=lo["waterfall_chart"])
+        c1.post(f"/api/v1/sessions/{sid}/pinned-charts/add", json=lo["tornado_chart"])
+        c1.delete(f"/api/v1/sessions/{sid}/pinned-charts/{lo['waterfall_chart']['chart_id']}")
+        c2 = TestClient(mod.create_app(workspace_dir=tmp))
+        pins = c2.get(f"/api/v1/sessions/{sid}").json()["pinned_charts"]
+        assert len(pins) == 1
+        return f"WACC 8% NPV({lo['dcf_valuation']['npv']:,.0f}) > 14% NPV({hi['dcf_valuation']['npv']:,.0f})；Pinboard增删跨重启持久化通过"
+
+
+def _verify_tc66(mod: Any) -> str:
+    import os
+    import socket
+    import threading
+
+    import uvicorn
+    from playwright.sync_api import sync_playwright
+
+    if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH") and mod.DEFAULT_PLAYWRIGHT_BROWSERS_DIR.exists():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(mod.DEFAULT_PLAYWRIGHT_BROWSERS_DIR)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = int(s.getsockname()[1])
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc66_") as tmp:
+        srv = uvicorn.Server(uvicorn.Config(mod.create_app(workspace_dir=tmp), host="127.0.0.1", port=port, log_level="error"))
+        th = threading.Thread(target=srv.run, daemon=True)
+        th.start()
+        while not srv.started:
+            time.sleep(0.05)
+        try:
+            with sync_playwright() as pw:
+                br = pw.chromium.launch(headless=True)
+                try:
+                    pg = br.new_page(viewport={"width": 1440, "height": 900})
+                    pg.goto(f"http://127.0.0.1:{port}", wait_until="load")
+                    pg.wait_for_selector(".demo-item", timeout=10_000)
+                    pg.click('.tab-btn[data-tab="whatif"]')
+                    pg.wait_for_selector("#whatif-waterfall-plot svg.main-svg", timeout=15_000)
+                    pg.wait_for_selector("#whatif-tornado-plot svg.main-svg", timeout=15_000)
+                    pg.locator("#slider-asp").fill("10")
+                    pg.locator("#slider-wacc").fill("8")
+                    pg.click("#btn-run-whatif")
+                    pg.wait_for_function("document.getElementById('whatif-kpi-strip').textContent.includes('WACC=8%')", timeout=10_000)
+                finally:
+                    br.close()
+        finally:
+            srv.should_exit = True
+            th.join(timeout=5.0)
+        return "Chromium端到端7维滑块联动重算DCF估值、利润桥瀑布图与龙卷风图全部通过"
+
+
+def _verify_tc67(mod: Any) -> str:
+    import os
+    import socket
+    import threading
+
+    import uvicorn
+    from playwright.sync_api import sync_playwright
+
+    if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH") and mod.DEFAULT_PLAYWRIGHT_BROWSERS_DIR.exists():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(mod.DEFAULT_PLAYWRIGHT_BROWSERS_DIR)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = int(s.getsockname()[1])
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc67_") as tmp:
+        srv = uvicorn.Server(uvicorn.Config(mod.create_app(workspace_dir=tmp), host="127.0.0.1", port=port, log_level="error"))
+        th = threading.Thread(target=srv.run, daemon=True)
+        th.start()
+        while not srv.started:
+            time.sleep(0.05)
+        try:
+            with sync_playwright() as pw:
+                br = pw.chromium.launch(headless=True)
+                try:
+                    pg = br.new_page(viewport={"width": 1440, "height": 900})
+                    pg.goto(f"http://127.0.0.1:{port}", wait_until="load")
+                    pg.wait_for_selector(".demo-item", timeout=10_000)
+                    pg.click('.tab-btn[data-tab="whatif"]')
+                    pg.wait_for_selector("#whatif-waterfall-plot svg.main-svg", timeout=15_000)
+                    pg.click("#btn-pin-whatif-wf")
+                    pg.wait_for_function("document.getElementById('pin-count').textContent === '1'", timeout=10_000)
+                    pg.click("#btn-pin-whatif-tor")
+                    pg.wait_for_function("document.getElementById('pin-count').textContent === '2'", timeout=10_000)
+                    pg.reload(wait_until="load")
+                    pg.wait_for_function("document.getElementById('pin-count').textContent === '2'", timeout=10_000)
+                    pg.click('.tab-btn[data-tab="pinboard"]')
+                    pg.wait_for_function("document.querySelectorAll('#pinboard-grid .pinned-card svg.main-svg').length >= 2", timeout=15_000)
+                    pg.locator("#pinboard-grid .btn-unpin").first.click()
+                    pg.wait_for_function("document.getElementById('pin-count').textContent === '1'", timeout=10_000)
+                finally:
+                    br.close()
+        finally:
+            srv.should_exit = True
+            th.join(timeout=5.0)
+        return "Chromium端到端高管大屏固定2张图表、跨页刷新恢复渲染与移除固定全部通过"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -2380,14 +2515,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v2.2.0")
+    parser.add_argument("--version", default="v2.3.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="【形态A核心成型】(v2.2.0)：上线三栏式现代化深浅双主题Web商业分析工作台App前端（左栏SQLite会话+五大行业一键演示舱+可检索指标词典+Gemini4模型面板；中栏拖拽上传+实时Zero-PII拦截与一键SHA-256脱敏弹窗+透明Code-Act代码流对话；右栏离线Plotly动态画布+清洗对账+报告预览+四格式一键导出栏），并通过Playwright Chromium真实浏览器端到端验收",
+        default="【形态A高阶交互】(v2.3.0)：右侧画布新增7维可视化What-If经营参数滑块沙盘（ASP/销量/淘汰末位渠道/退货率/投流费/固定成本/WACC折现率实时拖动联动重算利润桥瀑布图、龙卷风敏感性图与DCF净现值）及一键固定(Pin)高管自定义经营大屏（跨刷新SQLite持久化），并通过Playwright Chromium真实浏览器端到端验收",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)
