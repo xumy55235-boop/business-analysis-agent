@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v2.3.0",
-    [string]$Summary = "【形态A高阶交互】(v2.3.0)：右侧画布新增7维可视化What-If经营参数滑块沙盘（ASP/销量/淘汰末位渠道/退货率/投流费/固定成本/WACC折现率实时拖动联动重算利润桥瀑布图、龙卷风敏感性图与DCF净现值）及一键固定(Pin)高管自定义经营大屏（跨刷新SQLite持久化），并通过Playwright Chromium真实浏览器端到端验收"
+    [string]$Version = "v2.4.0",
+    [string]$Summary = "第二周收官版(v2.4.0)【形态A桌面封装完成】：上线基于PyWebView(Edge WebView2)的Windows独立原生桌面窗口App，内嵌自动空闲端口FastAPI服务线程、原生文件保存桥接(DesktopBridgeAPI)、关闭窗口安全回收后台进程与双击一键桌面启动器(.bat/.ps1)，形态A(桌面+Web双栖工作台)圆满闭环"
 )
 
 $ErrorActionPreference = "Stop"

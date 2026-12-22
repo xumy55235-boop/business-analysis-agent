@@ -65,6 +65,7 @@ MODULE_ORDER = [
     "src/ba_agent/ui/web_workbench.py",
     "src/ba_agent/server/session_store.py",
     "src/ba_agent/server/api.py",
+    "src/ba_agent/desktop/app_host.py",
 ]
 
 
@@ -132,22 +133,29 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "",
         "from __future__ import annotations",
         "",
+        "import argparse",
         "import ast",
         "import contextlib",
         "import hashlib",
         "import html as html_lib",
+        "import importlib.metadata",
         "import io",
         "import json",
         "import math",
         "import operator",
         "import os",
+        "import platform",
         "import re",
+        "import shutil",
+        "import socket",
         "import sqlite3",
         "import tempfile",
+        "import threading",
         "import time",
         "import traceback",
         "import uuid",
         "import warnings",
+        "import webbrowser",
         "from collections import Counter",
         "from collections.abc import Callable, Iterator",
         "from dataclasses import dataclass, field, replace",
@@ -157,12 +165,14 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "",
         "import docx",
         "import duckdb",
+        "import httpx",
         "import lightgbm as lgb",
         "import numpy as np",
         "import pandas as pd",
         "import plotly.graph_objects as go",
         "import shap",
         "import statsmodels.api as sm",
+        "import uvicorn",
         "import yaml",
         "from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect",
         "from fastapi.middleware.cors import CORSMiddleware",
@@ -216,7 +226,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         filtered_lines: list[str] = []
         for line in body.splitlines():
             if re.match(
-                r"^(?:import\s+(?:ast|contextlib|hashlib|io|json|math|operator|os|re|sqlite3|tempfile|time|traceback|uuid|warnings|docx|duckdb|shap|yaml)"
+                r"^(?:import\s+(?:argparse|ast|contextlib|hashlib|importlib\.metadata|io|json|math|operator|os|platform|re|shutil|socket|sqlite3|tempfile|threading|time|traceback|uuid|warnings|webbrowser|docx|duckdb|httpx|shap|uvicorn|yaml)"
                 r"|import\s+html\s+as\s+html_lib|import\s+lightgbm\s+as\s+lgb|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+plotly\.graph_objects\s+as\s+go|import\s+statsmodels\.api\s+as\s+sm"
                 r"|from\s+(?:__future__|collections|collections\.abc|dataclasses|datetime|fastapi|pathlib|typing|openpyxl|pptx|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels|langgraph)\b)",
                 line.strip(),
@@ -549,6 +559,16 @@ def main() -> None:
         f"[v2.3.0 Sliders & Pinboard] WACC={{_wi_dcf['dcf_valuation']['wacc_pct']}}%, "
         f"DCF_NPV={{_wi_dcf['dcf_valuation']['npv']:,.2f}}, PinnedCards={{_pin_cnt}}, "
         f"SlidersUI={{'slider-wacc' in _ui_html and 'tab-pinboard' in _ui_html}}"
+    )
+    with tempfile.TemporaryDirectory(prefix="ba_agent_v240_dsk_") as _dsk_tmp:
+        _dsk_rep = launch_desktop_app(
+            DesktopAppConfig(port=0, workspace_dir=Path(_dsk_tmp), api_version="{version}"),
+            dry_run=True,
+        )
+    print(
+        f"[v2.4.0 Morphology A Desk ] PyWebView={{_dsk_rep['pywebview_version']}}, "
+        f"UIReady={{_dsk_rep['ui_ready']}}, OfflinePlotly={{_dsk_rep['offline_plotly_ready']}}, "
+        f"CleanStop={{_dsk_rep['server_stopped_cleanly']}}"
     )
     print("=" * 84)
 
@@ -991,6 +1011,24 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v2.3.0 Playwright端到端高管大屏多卡拼装与跨刷新留存",
                 "验证将2张图表固定至高管大屏，全页reload后从SQLite完整恢复渲染，并支持移除固定",
                 lambda: _verify_tc67(mod),
+            ),
+            (
+                "TC-DSK-068",
+                "v2.4.0 内嵌FastAPI服务自动空闲端口与优雅回收",
+                "验证EmbeddedFastAPIServer自动分配空闲端口、服务正常响应，退出后TCP端口完全释放",
+                lambda: _verify_tc68(mod),
+            ),
+            (
+                "TC-DSK-069",
+                "v2.4.0 PyWebView桌面Dry-Run与原生保存文件桥接",
+                "验证PyWebView(Edge WebView2)运行时就绪、launch_desktop_app闭环及DesktopBridgeAPI保存Excel",
+                lambda: _verify_tc69(mod),
+            ),
+            (
+                "TC-DSK-070",
+                "v2.4.0 Windows双击一键启动器(.bat/.ps1)端到端校验",
+                "验证scripts/launch_desktop_app.ps1 -DryRun子进程退出码0且输出完整健康与回收标记",
+                lambda: _verify_tc70(mod),
             ),
         ]
 
@@ -2211,6 +2249,51 @@ def _verify_tc67(mod: Any) -> str:
         return "Chromium端到端高管大屏固定2张图表、跨页刷新恢复渲染与移除固定全部通过"
 
 
+def _verify_tc68(mod: Any) -> str:
+    import httpx
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc68_") as tmp:
+        cfg = mod.DesktopAppConfig(port=0, workspace_dir=Path(tmp))
+        with mod.EmbeddedFastAPIServer(cfg) as srv:
+            assert srv.is_running and srv.port > 0
+            assert httpx.get(f"{srv.base_url}/", timeout=5.0).status_code == 200
+            bound_port = srv.port
+        assert mod._desktop_is_port_open(cfg.host, bound_port) is False
+        return f"内嵌FastAPI服务自动绑定端口{bound_port}并在退出后安全释放"
+
+
+def _verify_tc69(mod: Any) -> str:
+    import httpx
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc69_") as tmp:
+        cfg = mod.DesktopAppConfig(port=0, workspace_dir=Path(tmp) / "ws")
+        rep = mod.launch_desktop_app(cfg, dry_run=True)
+        assert rep["ui_ready"] and rep["offline_plotly_ready"] and rep["pywebview_available"] and rep["server_stopped_cleanly"]
+        with mod.EmbeddedFastAPIServer(cfg) as srv:
+            bridge = mod.DesktopBridgeAPI(srv)
+            sid = httpx.post(f"{srv.base_url}/api/v1/sessions", json={"title": "Bridge"}, timeout=5.0).json()["session_id"]
+            exp = httpx.post(f"{srv.base_url}/api/v1/sessions/{sid}/exports", json={"include_pdf": False, "offline_plotlyjs": False}, timeout=20.0).json()
+            xlsx = next(e for e in exp["exports"] if e["format_name"] == "excel")
+            dest = Path(tmp) / "saved.xlsx"
+            res = bridge.save_export_with_native_dialog(xlsx["export_id"], target_path=dest)
+            assert res["saved"] and dest.exists() and dest.read_bytes().startswith(b"PK")
+        return f"PyWebView {rep['pywebview_version']} Dry-Run闭环与DesktopBridgeAPI原生保存Excel校验通过"
+
+
+def _verify_tc70(mod: Any) -> str:
+    _ = mod
+    ps1 = PROJECT_ROOT / "scripts" / "launch_desktop_app.ps1"
+    bat = PROJECT_ROOT / "启动商业分析智能体_桌面版.bat"
+    assert ps1.exists() and bat.exists()
+    with tempfile.TemporaryDirectory(prefix="ba_tc70_") as tmp:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1), "-DryRun", "-WorkspaceDir", tmp],
+            cwd=PROJECT_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45, check=False,
+        )
+        assert proc.returncode == 0 and "[DESKTOP_DRY_RUN_OK]" in proc.stdout and "server_stopped_cleanly=True" in proc.stdout
+    return "一键桌面启动器(launch_desktop_app.ps1 + .bat) Dry-Run子进程完整通过"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -2515,14 +2598,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v2.3.0")
+    parser.add_argument("--version", default="v2.4.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="【形态A高阶交互】(v2.3.0)：右侧画布新增7维可视化What-If经营参数滑块沙盘（ASP/销量/淘汰末位渠道/退货率/投流费/固定成本/WACC折现率实时拖动联动重算利润桥瀑布图、龙卷风敏感性图与DCF净现值）及一键固定(Pin)高管自定义经营大屏（跨刷新SQLite持久化），并通过Playwright Chromium真实浏览器端到端验收",
+        default="第二周收官版(v2.4.0)【形态A桌面封装完成】：上线基于PyWebView(Edge WebView2)的Windows独立原生桌面窗口App，内嵌自动空闲端口FastAPI服务线程、原生文件保存桥接(DesktopBridgeAPI)、关闭窗口安全回收后台进程与双击一键桌面启动器(.bat/.ps1)，形态A(桌面+Web双栖工作台)圆满闭环",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)
