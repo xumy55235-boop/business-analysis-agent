@@ -108,7 +108,7 @@ class ExportBundleResult:
     summary_markdown: str
 
 
-def _scan_text_for_pii(text: str, *, field_name: str) -> None:
+def _scan_export_text_for_pii(text: str, *, field_name: str) -> None:
     for pii_type, pattern in PII_VALUE_PATTERNS:
         if pattern.search(text):
             raise PIIComplianceError(
@@ -118,21 +118,21 @@ def _scan_text_for_pii(text: str, *, field_name: str) -> None:
 
 def assert_export_payload_pii_safe(request: ExportBundleRequest) -> bool:
     """Verify every text field, chart insight, and table in an export request is Zero-PII."""
-    _scan_text_for_pii(request.title, field_name="title")
-    _scan_text_for_pii(request.subtitle, field_name="subtitle")
-    _scan_text_for_pii(request.executive_summary, field_name="executive_summary")
+    _scan_export_text_for_pii(request.title, field_name="title")
+    _scan_export_text_for_pii(request.subtitle, field_name="subtitle")
+    _scan_export_text_for_pii(request.executive_summary, field_name="executive_summary")
     for idx, item in enumerate(request.key_findings):
-        _scan_text_for_pii(item, field_name=f"key_findings[{idx}]")
+        _scan_export_text_for_pii(item, field_name=f"key_findings[{idx}]")
     for idx, item in enumerate(request.action_recommendations):
-        _scan_text_for_pii(item, field_name=f"action_recommendations[{idx}]")
+        _scan_export_text_for_pii(item, field_name=f"action_recommendations[{idx}]")
     for idx, item in enumerate(request.provenance_notes):
-        _scan_text_for_pii(item, field_name=f"provenance_notes[{idx}]")
+        _scan_export_text_for_pii(item, field_name=f"provenance_notes[{idx}]")
     for k, v in request.kpi_cards.items():
-        _scan_text_for_pii(f"{k}: {v}", field_name=f"kpi_cards[{k}]")
+        _scan_export_text_for_pii(f"{k}: {v}", field_name=f"kpi_cards[{k}]")
     for ch in request.charts:
-        _scan_text_for_pii(ch.title, field_name=f"chart({ch.chart_id}).title")
+        _scan_export_text_for_pii(ch.title, field_name=f"chart({ch.chart_id}).title")
         for ins in ch.insights:
-            _scan_text_for_pii(ins, field_name=f"chart({ch.chart_id}).insight")
+            _scan_export_text_for_pii(ins, field_name=f"chart({ch.chart_id}).insight")
     for tbl_name, df in request.tables.items():
         scan_dataframe_for_pii(df, dataset_id=f"export_table:{tbl_name}")
     return True
