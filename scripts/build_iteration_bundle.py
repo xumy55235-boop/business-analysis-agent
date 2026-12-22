@@ -55,6 +55,8 @@ MODULE_ORDER = [
     "src/ba_agent/intel/market_rag.py",
     "src/ba_agent/semantic/metric_layer.py",
     "src/ba_agent/analytics/what_if_simulator.py",
+    "src/ba_agent/viz/plotly_engine.py",
+    "src/ba_agent/analytics/anomaly_radar.py",
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
     "src/ba_agent/graphs/langgraph_orchestrator.py",
@@ -146,6 +148,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import lightgbm as lgb",
         "import numpy as np",
         "import pandas as pd",
+        "import plotly.graph_objects as go",
         "import shap",
         "import statsmodels.api as sm",
         "import yaml",
@@ -153,8 +156,10 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "from pydantic import Field, field_validator",
         "from pydantic_settings import BaseSettings, SettingsConfigDict",
         "from scipy import stats",
+        "from sklearn.ensemble import IsolationForest",
         "from sklearn.metrics import mean_absolute_error, r2_score, roc_auc_score",
         "from sklearn.model_selection import train_test_split",
+        "from sklearn.preprocessing import StandardScaler",
         "from statsmodels.tsa.holtwinters import ExponentialSmoothing",
         "from statsmodels.tsa.statespace.sarimax import SARIMAX",
         "",
@@ -190,7 +195,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         for line in body.splitlines():
             if re.match(
                 r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|operator|re|time|traceback|warnings|docx|duckdb|shap|yaml)"
-                r"|import\s+lightgbm\s+as\s+lgb|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+statsmodels\.api\s+as\s+sm"
+                r"|import\s+lightgbm\s+as\s+lgb|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+plotly\.graph_objects\s+as\s+go|import\s+statsmodels\.api\s+as\s+sm"
                 r"|from\s+(?:__future__|collections|collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels|langgraph)\b)",
                 line.strip(),
             ):
@@ -475,6 +480,14 @@ def main() -> None:
         f"[v1.2.0 What-If & Semantic] Metrics={{len(sem_layer.list_metrics())}}, "
         f"Dropped={{list(wi_t1.dropped_groups)}}, T1DeltaProfit={{wi_t1.deltas['net_profit']:+,.2f}}, "
         f"T2DeltaProfit={{wi_t2.deltas['net_profit']:+,.2f}}, BridgeClosed={{wi_t2.profit_bridge_closure_ok}}"
+    )
+    radar_df, radar_prov, _ = generate_store_anomaly_radar_benchmark(seed=42)
+    radar_rep = run_anomaly_radar(radar_df, dataset_id=radar_prov.dataset_id)
+    viz_charts = auto_generate_executive_charts(radar_df, question="门店竞争散点图与异常巡检")
+    print(
+        f"[v1.5.0 Viz & Radar       ] ChartTypes={{len(SUPPORTED_CHART_TYPES)}}, "
+        f"AutoCharts={{len(viz_charts)}}, Anomalies={{radar_rep.total_unique_anomalies}} "
+        f"(Critical={{radar_rep.both_flagged_count}}), Health={{radar_rep.health_score}}/100"
     )
     print("=" * 84)
 
@@ -797,6 +810,30 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v1.2.0 Code-Act端到端What-If路由与PII阻断",
                 "验证CodeActBusinessAgent自动路由what_if_semantic_simulation并阻断未脱敏手机号输入",
                 lambda: _verify_tc47(mod),
+            ),
+            (
+                "TC-VIZ-048",
+                "v1.5.0 10类Plotly高管图表JSON/HTML生成",
+                "验证瀑布/漏斗/Cohort热力/RFM气泡/杜邦树/预测置信带/蒙特卡洛/SHAP/龙卷风/门店散点共10类图表完整序列化",
+                lambda: _verify_tc48(mod),
+            ),
+            (
+                "TC-VIZ-049",
+                "v1.5.0 3-Sigma+孤立森林双引擎异常雷达",
+                "在180家门店基准集(含6家注入异常)上验证双引擎召回率>=5/6、CRITICAL分级与健康度评分",
+                lambda: _verify_tc49(mod),
+            ),
+            (
+                "TC-VIZ-050",
+                "v1.5.0 场景图表自动推荐与Zero-PII阻断",
+                "验证不同问题自动匹配对应Plotly图表，且图表引擎与异常雷达均强阻断未脱敏手机号数据",
+                lambda: _verify_tc50(mod),
+            ),
+            (
+                "TC-VIZ-051",
+                "v1.5.0 Code-Act端到端异常雷达与可视化闭环",
+                "验证CodeActBusinessAgent自动路由visual_anomaly_radar并输出雷达指标+图表工件与AUDIT_PASSED",
+                lambda: _verify_tc51(mod),
             ),
         ]
 
@@ -1580,6 +1617,86 @@ def _verify_tc47(mod: Any) -> str:
     return "CodeActBusinessAgent端到端What-If路由AUDIT_PASSED，语义层PII硬阻断生效"
 
 
+def _verify_tc48(mod: Any) -> str:
+    import json
+
+    import numpy as np
+    import pandas as pd
+
+    df_lcy, _ = mod.generate_customer_lifecycle_benchmark(seed=42)
+    cohort_rep = mod.compute_cohort_retention_and_ltv(df_lcy)
+    rfm_rep = mod.compute_rfm_segmentation(df_lcy)
+    df_pnl, _ = mod.generate_channel_pnl_benchmark(seed=42)
+    with mod.StatefulWhatIfSession(df_pnl) as sess:
+        t1 = sess.ask("砍掉末位 20% 低效渠道并将客单价上调 4%，假设价格弹性为 -0.5")
+        tornado_df = sess.run_one_way_sensitivity(swing_pct=5.0)
+    df_stores, _, _ = mod.generate_store_anomaly_radar_benchmark(seed=42)
+    fc_df = pd.DataFrame({
+        "date": pd.date_range("2026-12-01", periods=10, freq="D").astype(str),
+        "yhat": np.linspace(480, 520, 10), "ci80_low": np.linspace(450, 490, 10),
+        "ci80_high": np.linspace(510, 550, 10), "ci95_low": np.linspace(430, 470, 10),
+        "ci95_high": np.linspace(530, 570, 10),
+    })
+    shap_df = pd.DataFrame({"feature": ["promo", "rain"], "mean_abs_shap": [20.0, 12.0], "mean_signed_shap": [18.0, -11.0]})
+    charts = [
+        mod.build_waterfall_attribution_chart(t1.baseline_metrics["net_profit"], t1.profit_bridge, t1.scenario_metrics["net_profit"]),
+        mod.build_conversion_funnel_chart(["曝光", "点击", "下单"], [100000, 10000, 1200]),
+        mod.build_cohort_retention_heatmap(cohort_rep.retention_matrix),
+        mod.build_rfm_bubble_quadrant_chart(rfm_rep.segment_summary),
+        mod.build_dupont_treemap_chart({"roe_pct": 22.4, "roa_pct": 11.2, "net_margin_pct": 14.0, "ebit_margin_pct": 19.5, "tax_burden": 0.78, "interest_burden": 0.92, "asset_turnover": 0.8, "equity_multiplier": 2.0}),
+        mod.build_forecast_confidence_band_chart(fc_df),
+        mod.build_monte_carlo_histogram_chart(np.random.default_rng(42).normal(1_000_000, 400_000, 500)),
+        mod.build_shap_attribution_bar_chart(shap_df),
+        mod.build_sensitivity_tornado_chart(tornado_df),
+        mod.build_store_competition_scatter_chart(df_stores),
+    ]
+    assert {c.chart_type for c in charts} == set(mod.SUPPORTED_CHART_TYPES)
+    for c in charts:
+        assert "data" in json.loads(c.figure_json) and c.trace_count >= 1
+    return "10类Plotly高管图表JSON与洞察全部生成并通过校验"
+
+
+def _verify_tc49(mod: Any) -> str:
+    df_stores, prov, gt = mod.generate_store_anomaly_radar_benchmark(seed=42)
+    rep = mod.run_anomaly_radar(df_stores, dataset_id=prov.dataset_id)
+    recalled = {a.entity_label for a in rep.alerts} & set(gt["all_injected_store_ids"])
+    assert len(recalled) >= 5 and rep.both_flagged_count >= 3 and 0 < rep.health_score < 100
+    return f"180门店双引擎召回{len(recalled)}/6注入异常(Critical={rep.both_flagged_count})，健康分{rep.health_score}/100"
+
+
+def _verify_tc50(mod: Any) -> str:
+    import pandas as pd
+
+    df_stores, _, _ = mod.generate_store_anomaly_radar_benchmark(seed=42)
+    charts = mod.auto_generate_executive_charts(df_stores, question="门店竞争散点图")
+    assert charts and charts[0].chart_type == "store_scatter"
+    bad_df = pd.DataFrame({"store_id": [f"S{i}" for i in range(12)], "phone": [f"138001380{i:02d}" for i in range(12)], "daily_cups": list(range(12))})
+    blocked = 0
+    for fn in (lambda: mod.auto_generate_executive_charts(bad_df), lambda: mod.run_anomaly_radar(bad_df)):
+        try:
+            fn()
+        except mod.PIIComplianceError:
+            blocked += 1
+    assert blocked == 2
+    return "自动图表推荐准确命中store_scatter；图表与异常雷达均强阻断未脱敏手机号"
+
+
+def _verify_tc51(mod: Any) -> str:
+    df_stores, prov, _ = mod.generate_store_anomaly_radar_benchmark(seed=42)
+    agent = mod.CodeActBusinessAgent(prompt_registry=mod.PromptRegistry(prompts_dir=Path("./__no_dir__")))
+    res = agent.analyze(
+        question="使用3-Sigma与孤立森林异常雷达巡检全量门店KPI，并生成门店竞争散点图Plotly可视化图表",
+        tables=[mod.TableInputSpec(
+            table_name="store_kpi_radar", source=df_stores, industry_domain=prov.industry_domain,
+            source_category=prov.source_category, source_description=prov.source_description,
+            time_span=prov.time_span, acquisition_method=prov.acquisition_method,
+        )],
+    )
+    assert res.plan.industry_domain == "visual_anomaly_radar" and res.audit_report.verdict == "AUDIT_PASSED"
+    assert res.computed_metrics["radar_critical_both_flagged"] >= 3 and res.computed_metrics["generated_chart_count"] >= 1
+    return f"CodeAct端到端异常雷达AUDIT_PASSED(Critical={res.computed_metrics['radar_critical_both_flagged']}, Charts={res.computed_metrics['generated_chart_count']})"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -1758,6 +1875,7 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
     # 5. Collect Data Provenance Records (including v0.2.0 .. v1.0.0 benchmarks)
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
+    from ba_agent.analytics.anomaly_radar import generate_store_anomaly_radar_benchmark
     from ba_agent.analytics.causal_inference import generate_causal_ab_and_did_benchmarks
     from ba_agent.analytics.customer_lifecycle import generate_customer_lifecycle_benchmark
     from ba_agent.analytics.finance_risk_rootcause import generate_root_cause_anomaly_benchmark
@@ -1777,7 +1895,8 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     _, peer_prov, _ = generate_market_intel_benchmarks()
     _, star_provs = generate_multitable_retail_schema(seed=42)
     _, pnl_prov = generate_channel_pnl_benchmark(seed=42)
-    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov, peer_prov, *star_provs, pnl_prov]
+    _, radar_prov, _ = generate_store_anomaly_radar_benchmark(seed=42)
+    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov, peer_prov, *star_provs, pnl_prov, radar_prov]
 
     # 6. Generate File 2: `test_cases_and_records_<version>.docx` (Microsoft Word)
     now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -1882,14 +2001,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v1.2.0")
+    parser.add_argument("--version", default="v1.5.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="第一周收官版(v1.2.0)：上线企业级YAML标准指标口径语义层(SemanticMetricLayer，15项跨行业口径+DAG校验+DuckDB安全编译+护栏检测)与有状态多轮What-If反事实沙盘推演引擎(StatefulWhatIfSession，支持中英文自然语言解析、价格弹性联动、精确利润桥闭环、多轮累计叠加/撤回/分支对比/重置及单因素龙卷风敏感性)",
+        default="第二周首发版(v1.5.0)：上线10类高管级Plotly交互式商业可视化引擎(瀑布/漏斗/Cohort热力/RFM气泡/杜邦树/预测置信带/蒙特卡洛直方/SHAP条形/龙卷风/门店竞争散点图+场景自动推荐)与3-Sigma+IsolationForest双引擎全表经营异常主动巡检雷达",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

@@ -17,6 +17,10 @@ from typing import Any
 
 import pandas as pd
 
+from ba_agent.analytics.anomaly_radar import (
+    generate_store_anomaly_radar_benchmark,
+    run_anomaly_radar,
+)
 from ba_agent.analytics.causal_inference import (
     compute_ab_sample_size_mde,
     compute_price_elasticity,
@@ -65,6 +69,21 @@ from ba_agent.llm.gemini_client import GeminiInteractionsClient
 from ba_agent.prompts.loader import PromptRegistry
 from ba_agent.sandbox.executor import StatefulCodeSandbox
 from ba_agent.semantic.metric_layer import SemanticMetricLayer
+from ba_agent.viz.plotly_engine import (
+    SUPPORTED_CHART_TYPES,
+    auto_generate_executive_charts,
+    build_cohort_retention_heatmap,
+    build_conversion_funnel_chart,
+    build_dupont_treemap_chart,
+    build_forecast_confidence_band_chart,
+    build_monte_carlo_histogram_chart,
+    build_rfm_bubble_quadrant_chart,
+    build_sensitivity_tornado_chart,
+    build_shap_attribution_bar_chart,
+    build_store_competition_scatter_chart,
+    build_waterfall_attribution_chart,
+    recommend_chart_types,
+)
 
 CODE_BLOCK_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 
@@ -159,6 +178,25 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
     if any(
         k in q_lower
         for k in (
+            "异常雷达",
+            "异常巡检",
+            "孤立森林",
+            "isolation forest",
+            "3-sigma",
+            "3sigma",
+            "plotly",
+            "可视化图表",
+            "瀑布图",
+            "漏斗图",
+            "热力图",
+            "龙卷风图",
+            "散点图",
+        )
+    ):
+        return "visual_anomaly_radar"
+    if any(
+        k in q_lower
+        for k in (
             "what-if",
             "whatif",
             "反事实",
@@ -220,6 +258,11 @@ def classify_industry_domain(question: str, schemas: dict[str, list[str]]) -> st
 def build_default_mece_hypotheses(industry: str) -> list[str]:
     """Generate structured MECE analytical hypotheses tailored to the detected industry."""
     mapping = {
+        "visual_anomaly_radar": [
+            "H1 (双引擎异常检出): 联合 3-Sigma 单维极值检测与 Isolation Forest 多维结构异常检测，捕获单指标骤降/激增与跨指标利润倒挂；",
+            "H2 (健康度与优先级分级): 按双引擎交叉确认输出 CRITICAL/HIGH/MEDIUM 预警清单及 0-100 经营健康评分；",
+            "H3 (场景化高管图表): 自动匹配生成标准化 Plotly 交互图表 JSON 工件并提炼可落地业务洞察。",
+        ],
         "what_if_semantic_simulation": [
             "H1 (标准口径统一): 所有核心经营指标（毛 GMV、净营收、经营利润、净 ROAS）必须通过企业 YAML 指标语义层统一编译执行并校验护栏；",
             "H2 (反事实净利桥闭环): 裁剪低效分组、调价/补贴、销量弹性/退货率与成本/投放杠杆的利润桥之和必须精确闭合(误差 <= 0.01 RMB)；",
@@ -283,6 +326,28 @@ def synthesize_deterministic_analysis_code(
     _ = (question, error_feedback, attempt)
     primary_table = plan.target_tables[0]
     cols = set(schemas[primary_table])
+
+    if plan.industry_domain == "visual_anomaly_radar":
+        return f'''```python
+radar_rep = run_anomaly_radar({primary_table}, dataset_id={primary_table!r})
+charts = auto_generate_executive_charts({primary_table}, question={question!r}, dataset_id={primary_table!r})
+ANALYSIS_METRICS = {{
+    "radar_total_rows": radar_rep.total_rows,
+    "radar_sigma_flagged": radar_rep.sigma_flagged_count,
+    "radar_iforest_flagged": radar_rep.iforest_flagged_count,
+    "radar_critical_both_flagged": radar_rep.both_flagged_count,
+    "radar_unique_anomalies": radar_rep.total_unique_anomalies,
+    "radar_health_score": radar_rep.health_score,
+    "generated_chart_count": len(charts),
+    "generated_chart_types": ",".join(c.chart_type for c in charts),
+}}
+print(radar_rep.summary_markdown)
+print("\\n=== Generated Executive Plotly Charts ===")
+for ch in charts:
+    print(f"- {{ch.chart_type}} | {{ch.title}} | traces={{ch.trace_count}} | json_bytes={{len(ch.figure_json)}}")
+    for ins in ch.insights:
+        print(f"    * {{ins}}")
+```'''
 
     if plan.industry_domain == "what_if_semantic_simulation" and {
         "gross_amount",
@@ -940,6 +1005,21 @@ class CodeActBusinessAgent:
         sandbox.namespace["WhatIfLeverSpec"] = WhatIfLeverSpec
         sandbox.namespace["parse_what_if_instruction"] = parse_what_if_instruction
         sandbox.namespace["simulate_what_if_dataframe"] = simulate_what_if_dataframe
+        sandbox.namespace["run_anomaly_radar"] = run_anomaly_radar
+        sandbox.namespace["generate_store_anomaly_radar_benchmark"] = generate_store_anomaly_radar_benchmark
+        sandbox.namespace["SUPPORTED_CHART_TYPES"] = SUPPORTED_CHART_TYPES
+        sandbox.namespace["recommend_chart_types"] = recommend_chart_types
+        sandbox.namespace["auto_generate_executive_charts"] = auto_generate_executive_charts
+        sandbox.namespace["build_waterfall_attribution_chart"] = build_waterfall_attribution_chart
+        sandbox.namespace["build_conversion_funnel_chart"] = build_conversion_funnel_chart
+        sandbox.namespace["build_cohort_retention_heatmap"] = build_cohort_retention_heatmap
+        sandbox.namespace["build_rfm_bubble_quadrant_chart"] = build_rfm_bubble_quadrant_chart
+        sandbox.namespace["build_dupont_treemap_chart"] = build_dupont_treemap_chart
+        sandbox.namespace["build_forecast_confidence_band_chart"] = build_forecast_confidence_band_chart
+        sandbox.namespace["build_monte_carlo_histogram_chart"] = build_monte_carlo_histogram_chart
+        sandbox.namespace["build_shap_attribution_bar_chart"] = build_shap_attribution_bar_chart
+        sandbox.namespace["build_sensitivity_tornado_chart"] = build_sensitivity_tornado_chart
+        sandbox.namespace["build_store_competition_scatter_chart"] = build_store_competition_scatter_chart
         try:
             # Stage 0 & Stage 1a: Zero-PII ingestion + Automated Data Hygiene + DuckDB registration
             for spec in tables:
@@ -1044,7 +1124,7 @@ class CodeActBusinessAgent:
             )
 
             return AgentPipelineResult(
-                version="1.2.0",
+                version="1.5.0",
                 plan=plan,
                 provenance_records=provenance_records,
                 hygiene_reports=hygiene_reports,

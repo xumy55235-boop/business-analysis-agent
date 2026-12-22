@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v1.2.0",
-    [string]$Summary = "第一周收官版(v1.2.0)：上线企业级YAML标准指标口径语义层(SemanticMetricLayer，15项跨行业口径+DAG校验+DuckDB安全编译+护栏检测)与有状态多轮What-If反事实沙盘推演引擎(StatefulWhatIfSession，支持中英文自然语言解析、价格弹性联动、精确利润桥闭环、多轮累计叠加/撤回/分支对比/重置及单因素龙卷风敏感性)"
+    [string]$Version = "v1.5.0",
+    [string]$Summary = "第二周首发版(v1.5.0)：上线10类高管级Plotly交互式商业可视化引擎(瀑布/漏斗/Cohort热力/RFM气泡/杜邦树/预测置信带/蒙特卡洛直方/SHAP条形/龙卷风/门店竞争散点图+场景自动推荐)与3-Sigma+IsolationForest双引擎全表经营异常主动巡检雷达"
 )
 
 $ErrorActionPreference = "Stop"

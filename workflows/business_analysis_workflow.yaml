@@ -5,8 +5,8 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "1.2.0"
-updated_at: "2026-12-18"
+version: "1.5.0"
+updated_at: "2026-12-22"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
 
@@ -41,6 +41,21 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "visual_anomaly_radar"
+      name: "智能商业可视化图表引擎 (10 类 Plotly 图表) 与 3-Sigma/孤立森林经营异常巡检雷达 (v1.5.0)"
+      core_operators:
+        - "auto_generate_executive_charts"
+        - "build_waterfall_attribution_chart"
+        - "build_conversion_funnel_chart"
+        - "build_cohort_retention_heatmap"
+        - "build_rfm_bubble_quadrant_chart"
+        - "build_dupont_treemap_chart"
+        - "build_forecast_confidence_band_chart"
+        - "build_monte_carlo_histogram_chart"
+        - "build_shap_attribution_bar_chart"
+        - "build_sensitivity_tornado_chart"
+        - "build_store_competition_scatter_chart"
+        - "run_anomaly_radar"
     - id: "what_if_semantic_simulation"
       name: "有状态多轮反事实沙盘推演 (What-If) 与企业 YAML 指标语义层 (v1.2.0)"
       core_operators:
