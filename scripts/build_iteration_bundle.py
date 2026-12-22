@@ -62,6 +62,7 @@ MODULE_ORDER = [
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
     "src/ba_agent/graphs/langgraph_orchestrator.py",
+    "src/ba_agent/ui/web_workbench.py",
     "src/ba_agent/server/session_store.py",
     "src/ba_agent/server/api.py",
 ]
@@ -165,7 +166,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import yaml",
         "from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect",
         "from fastapi.middleware.cors import CORSMiddleware",
-        "from fastapi.responses import FileResponse, JSONResponse, StreamingResponse",
+        "from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse",
         "from langgraph.graph import END, START, StateGraph",
         "from openpyxl import Workbook",
         "from openpyxl.styles import Alignment, Border, Font, PatternFill, Side",
@@ -531,9 +532,15 @@ def main() -> None:
             json={{"question": "使用3-Sigma与孤立森林异常雷达巡检全量门店KPI，并生成门店竞争散点图Plotly可视化图表"}},
         )
         _sse_events = [line[7:].strip() for line in _sse.text.splitlines() if line.startswith("event: ")]
+        _ui_html = _cli.get("/").text
+        _plotly_len = len(_cli.get("/api/v1/assets/plotly.min.js").content)
     print(
         f"[v2.0.0 FastAPI Core      ] Status={{_h['status']}}, Metrics={{_h['semantic_metric_count']}}, "
         f"Demos={{_h['demo_count']}}, SSE_Events={{_sse_events}}"
+    )
+    print(
+        f"[v2.2.0 Morphology A Web  ] ThreePaneUI={{len(_ui_html):,}}B, OfflinePlotlyJS={{_plotly_len:,}}B, "
+        f"PIIModal={{'pii-modal' in _ui_html}}, ThemeToggle={{'btn-theme-toggle' in _ui_html}}"
     )
     print("=" * 84)
 
@@ -940,6 +947,24 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v2.0.0 四格式交付物生成与HTTP下载接口",
                 "验证/exports生成HTML/PDF/PPTX/Excel并通过/download验证文件魔数、字节数与SHA-256头",
                 lambda: _verify_tc61(mod),
+            ),
+            (
+                "TC-WEB-062",
+                "v2.2.0 形态A三栏Web工作台路由与离线Plotly资源",
+                "验证/与/workbench返回三栏UI、深浅主题切换、PII弹窗、四格式导出栏及离线plotly.min.js",
+                lambda: _verify_tc62(mod),
+            ),
+            (
+                "TC-WEB-063",
+                "v2.2.0 Playwright端到端主题/演示舱/SSE流与Plotly渲染",
+                "验证真实Chromium中主题切换、加载演示舱、SSE流式代码输出、AUDIT_PASSED与Plotly SVG渲染",
+                lambda: _verify_tc63(mod),
+            ),
+            (
+                "TC-WEB-064",
+                "v2.2.0 Playwright端到端PII弹窗一键脱敏与4格式导出",
+                "验证真实Chromium中上传明文手机CSV弹出拦截窗、点击一键SHA-256脱敏入库及导出4类下载链接",
+                lambda: _verify_tc64(mod),
             ),
         ]
 
@@ -1950,6 +1975,107 @@ def _verify_tc61(mod: Any) -> str:
         return f"四格式API导出与HTTP下载全部验证通过(总计{exp['total_size_bytes']:,}B)"
 
 
+def _verify_tc62(mod: Any) -> str:
+    from fastapi.testclient import TestClient
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc62_") as tmp:
+        c = TestClient(mod.create_app(workspace_dir=tmp))
+        html = c.get("/").text
+        js_len = len(c.get("/api/v1/assets/plotly.min.js").content)
+        cfg = c.get("/api/v1/config/models").json()
+        assert all(k in html for k in ("pane-left", "pane-center", "pane-right", "pii-modal", "btn-export-all"))
+        assert js_len > 1_000_000 and cfg["planner_model"].startswith("gemini-4")
+        return f"形态A三栏工作台HTML({len(html):,}B)与离线PlotlyJS({js_len:,}B)校验通过"
+
+
+def _verify_tc63(mod: Any) -> str:
+    import os
+    import socket
+    import threading
+
+    import uvicorn
+    from playwright.sync_api import sync_playwright
+
+    if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH") and mod.DEFAULT_PLAYWRIGHT_BROWSERS_DIR.exists():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(mod.DEFAULT_PLAYWRIGHT_BROWSERS_DIR)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = int(s.getsockname()[1])
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc63_") as tmp:
+        srv = uvicorn.Server(uvicorn.Config(mod.create_app(workspace_dir=tmp), host="127.0.0.1", port=port, log_level="error"))
+        th = threading.Thread(target=srv.run, daemon=True)
+        th.start()
+        while not srv.started:
+            time.sleep(0.05)
+        try:
+            with sync_playwright() as pw:
+                br = pw.chromium.launch(headless=True)
+                try:
+                    pg = br.new_page(viewport={"width": 1440, "height": 900})
+                    pg.goto(f"http://127.0.0.1:{port}", wait_until="load")
+                    pg.wait_for_selector(".demo-item", timeout=10_000)
+                    pg.click("#btn-theme-toggle")
+                    assert pg.evaluate("document.documentElement.getAttribute('data-theme')") == "dark"
+                    pg.click('.demo-item[data-demo-id="store_anomaly_radar"]')
+                    pg.wait_for_function("document.getElementById('table-pills').textContent.includes('store_kpi_radar')", timeout=10_000)
+                    pg.click("#btn-send")
+                    pg.wait_for_selector(".js-plotly-plot svg.main-svg", timeout=20_000)
+                    pg.wait_for_function("document.getElementById('chat-feed').textContent.includes('AUDIT_PASSED')", timeout=20_000)
+                finally:
+                    br.close()
+        finally:
+            srv.should_exit = True
+            th.join(timeout=5.0)
+        return "Chromium端到端主题切换、演示舱加载、SSE透明代码流与离线Plotly SVG渲染全部通过"
+
+
+def _verify_tc64(mod: Any) -> str:
+    import os
+    import socket
+    import threading
+
+    import uvicorn
+    from playwright.sync_api import sync_playwright
+
+    if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH") and mod.DEFAULT_PLAYWRIGHT_BROWSERS_DIR.exists():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(mod.DEFAULT_PLAYWRIGHT_BROWSERS_DIR)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = int(s.getsockname()[1])
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc64_") as tmp:
+        csv_p = Path(tmp) / "pii.csv"
+        csv_p.write_text("order_id,phone,net_amount\nO1,13800138000,45.0\n", encoding="utf-8")
+        srv = uvicorn.Server(uvicorn.Config(mod.create_app(workspace_dir=Path(tmp) / "ws"), host="127.0.0.1", port=port, log_level="error"))
+        th = threading.Thread(target=srv.run, daemon=True)
+        th.start()
+        while not srv.started:
+            time.sleep(0.05)
+        try:
+            with sync_playwright() as pw:
+                br = pw.chromium.launch(headless=True)
+                try:
+                    pg = br.new_page(viewport={"width": 1440, "height": 900})
+                    pg.goto(f"http://127.0.0.1:{port}", wait_until="load")
+                    pg.wait_for_selector(".demo-item", timeout=10_000)
+                    pg.set_input_files("#file-input", str(csv_p))
+                    pg.wait_for_selector("#pii-modal.open", timeout=10_000)
+                    assert "13800138000" not in pg.locator("#pii-modal").inner_text()
+                    pg.click("#btn-confirm-redact")
+                    pg.wait_for_function("document.getElementById('table-pills').textContent.includes('SHA-256')", timeout=10_000)
+                    pg.click("#btn-export-all")
+                    pg.wait_for_function("document.querySelectorAll('#export-links a.export-link').length === 4", timeout=30_000)
+                finally:
+                    br.close()
+        finally:
+            srv.should_exit = True
+            th.join(timeout=5.0)
+        return "Chromium端到端PII拦截弹窗、一键SHA-256脱敏入库与4格式交付链接生成全部通过"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -2254,14 +2380,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v2.0.0")
+    parser.add_argument("--version", default="v2.2.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="★第二代里程碑(v2.0.0)：上线形态A/B双端共享的FastAPI异步流式服务内核，支持SSE与WebSocket逐帧推送(plan/hygiene/code/stdout/audit/chart/report/done)、SQLite+Parquet工作区会话持久化、本地一键SHA-256隐私脱敏预览/转换网关、What-If实时推演及四格式交付物下载API",
+        default="【形态A核心成型】(v2.2.0)：上线三栏式现代化深浅双主题Web商业分析工作台App前端（左栏SQLite会话+五大行业一键演示舱+可检索指标词典+Gemini4模型面板；中栏拖拽上传+实时Zero-PII拦截与一键SHA-256脱敏弹窗+透明Code-Act代码流对话；右栏离线Plotly动态画布+清洗对账+报告预览+四格式一键导出栏），并通过Playwright Chromium真实浏览器端到端验收",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v2.0.0",
-    [string]$Summary = "★第二代里程碑(v2.0.0)：上线形态A/B双端共享的FastAPI异步流式服务内核，支持SSE与WebSocket逐帧推送(plan/hygiene/code/stdout/audit/chart/report/done)、SQLite+Parquet工作区会话持久化、本地一键SHA-256隐私脱敏预览/转换网关、What-If实时推演及四格式交付物下载API"
+    [string]$Version = "v2.2.0",
+    [string]$Summary = "【形态A核心成型】(v2.2.0)：上线三栏式现代化深浅双主题Web商业分析工作台App前端（左栏SQLite会话+五大行业一键演示舱+可检索指标词典+Gemini4模型面板；中栏拖拽上传+实时Zero-PII拦截与一键SHA-256脱敏弹窗+透明Code-Act代码流对话；右栏离线Plotly动态画布+清洗对账+报告预览+四格式一键导出栏），并通过Playwright Chromium真实浏览器端到端验收"
 )
 
 $ErrorActionPreference = "Stop"

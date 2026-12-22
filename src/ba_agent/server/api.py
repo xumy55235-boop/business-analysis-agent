@@ -25,7 +25,7 @@ from typing import Annotated, Any
 import pandas as pd
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ba_agent.agents.code_act_pipeline import CodeActBusinessAgent, TableInputSpec
@@ -60,6 +60,7 @@ from ba_agent.intel.market_rag import generate_market_intel_benchmarks
 from ba_agent.prompts.loader import PromptRegistry
 from ba_agent.semantic.metric_layer import SemanticMetricLayer
 from ba_agent.server.session_store import WorkspaceSessionStore
+from ba_agent.ui.web_workbench import render_workbench_html
 from ba_agent.viz.plotly_engine import (
     SUPPORTED_CHART_TYPES,
     ChartArtifact,
@@ -358,10 +359,22 @@ def _api_run_analysis_frames(
     )
 
 
+_API_PLOTLY_JS_CACHE: str | None = None
+
+
+def _api_get_plotly_js() -> str:
+    global _API_PLOTLY_JS_CACHE
+    if _API_PLOTLY_JS_CACHE is None:
+        from plotly.offline import get_plotlyjs
+
+        _API_PLOTLY_JS_CACHE = str(get_plotlyjs())
+    return _API_PLOTLY_JS_CACHE
+
+
 def create_app(
     workspace_dir: str | Path | None = None,
     *,
-    api_version: str = "2.0.0",
+    api_version: str = "2.2.0",
 ) -> FastAPI:
     """Create the FastAPI async streaming application shared by Morphology A & B."""
     ws_path = Path(workspace_dir) if workspace_dir else Path("./.ba_agent_workspace")
@@ -386,6 +399,29 @@ def create_app(
     app.state.store = store
     app.state.agent = agent
     app.state.semantic_layer = semantic_layer
+
+    @app.get("/", response_class=HTMLResponse)
+    @app.get("/workbench", response_class=HTMLResponse)
+    def workbench_ui() -> HTMLResponse:
+        return HTMLResponse(content=render_workbench_html(api_version=api_version))
+
+    @app.get("/api/v1/assets/plotly.min.js")
+    def serve_offline_plotly_js() -> Response:
+        return Response(
+            content=_api_get_plotly_js(),
+            media_type="application/javascript; charset=utf-8",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.get("/api/v1/config/models")
+    def get_model_config() -> dict[str, Any]:
+        return {
+            "planner_model": settings.gemini_planner_model,
+            "coder_model": settings.gemini_coder_model,
+            "fast_model": settings.gemini_fast_model,
+            "gemini_api_key_configured": bool(settings.gemini_api_key),
+            "tavily_api_key_configured": bool(settings.tavily_api_key),
+        }
 
     @app.get("/api/v1/health")
     def health() -> dict[str, Any]:
