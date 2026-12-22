@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v1.8.0",
-    [string]$Summary = "四格式商业交付版(v1.8.0)：上线单文件离线交互HTML商业看板、D盘Playwright Chromium出版级高清PDF报告、金字塔16:9高管汇报PPTX演示文稿与带原生动态公式(=SUM/=NPV/=IRR/=IF/=AVERAGE)多Sheet Excel财务底稿一键导出引擎，全程强制Zero-PII输出门控"
+    [string]$Version = "v2.0.0",
+    [string]$Summary = "★第二代里程碑(v2.0.0)：上线形态A/B双端共享的FastAPI异步流式服务内核，支持SSE与WebSocket逐帧推送(plan/hygiene/code/stdout/audit/chart/report/done)、SQLite+Parquet工作区会话持久化、本地一键SHA-256隐私脱敏预览/转换网关、What-If实时推演及四格式交付物下载API"
 )
 
 $ErrorActionPreference = "Stop"

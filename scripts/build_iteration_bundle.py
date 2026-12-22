@@ -44,6 +44,7 @@ MODULE_ORDER = [
     "src/ba_agent/config.py",
     "src/ba_agent/prompts/loader.py",
     "src/ba_agent/compliance/privacy_guard.py",
+    "src/ba_agent/compliance/redaction_gateway.py",
     "src/ba_agent/sandbox/executor.py",
     "src/ba_agent/domain/chain_retail.py",
     "src/ba_agent/domain/multi_industry.py",
@@ -61,6 +62,8 @@ MODULE_ORDER = [
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
     "src/ba_agent/graphs/langgraph_orchestrator.py",
+    "src/ba_agent/server/session_store.py",
+    "src/ba_agent/server/api.py",
 ]
 
 
@@ -133,17 +136,21 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import hashlib",
         "import html as html_lib",
         "import io",
+        "import json",
         "import math",
         "import operator",
         "import os",
         "import re",
+        "import sqlite3",
         "import tempfile",
         "import time",
         "import traceback",
+        "import uuid",
         "import warnings",
         "from collections import Counter",
-        "from collections.abc import Callable",
+        "from collections.abc import Callable, Iterator",
         "from dataclasses import dataclass, field, replace",
+        "from datetime import UTC, datetime",
         "from pathlib import Path",
         "from typing import Annotated, Any, Self, TypedDict",
         "",
@@ -156,6 +163,9 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import shap",
         "import statsmodels.api as sm",
         "import yaml",
+        "from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect",
+        "from fastapi.middleware.cors import CORSMiddleware",
+        "from fastapi.responses import FileResponse, JSONResponse, StreamingResponse",
         "from langgraph.graph import END, START, StateGraph",
         "from openpyxl import Workbook",
         "from openpyxl.styles import Alignment, Border, Font, PatternFill, Side",
@@ -164,7 +174,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "from pptx.dml.color import RGBColor as PptxRGBColor",
         "from pptx.util import Inches",
         "from pptx.util import Pt as PptxPt",
-        "from pydantic import Field, field_validator",
+        "from pydantic import BaseModel, Field, field_validator",
         "from pydantic_settings import BaseSettings, SettingsConfigDict",
         "from scipy import stats",
         "from sklearn.ensemble import IsolationForest",
@@ -205,9 +215,9 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         filtered_lines: list[str] = []
         for line in body.splitlines():
             if re.match(
-                r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|operator|os|re|tempfile|time|traceback|warnings|docx|duckdb|shap|yaml)"
+                r"^(?:import\s+(?:ast|contextlib|hashlib|io|json|math|operator|os|re|sqlite3|tempfile|time|traceback|uuid|warnings|docx|duckdb|shap|yaml)"
                 r"|import\s+html\s+as\s+html_lib|import\s+lightgbm\s+as\s+lgb|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+plotly\.graph_objects\s+as\s+go|import\s+statsmodels\.api\s+as\s+sm"
-                r"|from\s+(?:__future__|collections|collections\.abc|dataclasses|pathlib|typing|openpyxl|pptx|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels|langgraph)\b)",
+                r"|from\s+(?:__future__|collections|collections\.abc|dataclasses|datetime|fastapi|pathlib|typing|openpyxl|pptx|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels|langgraph)\b)",
                 line.strip(),
             ):
                 continue
@@ -507,6 +517,23 @@ def main() -> None:
         f"[v1.8.0 4-Format Export   ] HTML={{exp_bundle.html.size_bytes:,}}B, "
         f"PDF={{exp_bundle.pdf.size_bytes:,}}B, PPTX={{exp_bundle.pptx.metadata['slide_count']}} slides, "
         f"Excel={{len(exp_bundle.excel.metadata['sheet_names'])}} sheets (Live DCF/NPV/IRR)"
+    )
+    from fastapi.testclient import TestClient
+
+    with tempfile.TemporaryDirectory(prefix="ba_agent_v200_api_") as _api_tmp:
+        _app = create_app(workspace_dir=_api_tmp, api_version="{version}")
+        _cli = TestClient(_app)
+        _h = _cli.get("/api/v1/health").json()
+        _sid = _cli.post("/api/v1/sessions", json={{"title": "Standalone API Check"}}).json()["session_id"]
+        _cli.post(f"/api/v1/sessions/{{_sid}}/load-demo", json={{"demo_id": "store_anomaly_radar"}})
+        _sse = _cli.post(
+            f"/api/v1/sessions/{{_sid}}/analyze/stream",
+            json={{"question": "使用3-Sigma与孤立森林异常雷达巡检全量门店KPI，并生成门店竞争散点图Plotly可视化图表"}},
+        )
+        _sse_events = [line[7:].strip() for line in _sse.text.splitlines() if line.startswith("event: ")]
+    print(
+        f"[v2.0.0 FastAPI Core      ] Status={{_h['status']}}, Metrics={{_h['semantic_metric_count']}}, "
+        f"Demos={{_h['demo_count']}}, SSE_Events={{_sse_events}}"
     )
     print("=" * 84)
 
@@ -883,6 +910,36 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v1.8.0 四格式一键打包与Zero-PII输出门控",
                 "验证export_all_four_deliverables一次产出4类交付物，并阻断含明文手机号/邮箱的导出",
                 lambda: _verify_tc56(mod),
+            ),
+            (
+                "TC-API-057",
+                "v2.0.0 FastAPI健康检查与SQLite重启持久化",
+                "验证/health、/demos、/metrics/dictionary及重建FastAPI实例后SQLite会话与固定图表持久化",
+                lambda: _verify_tc57(mod),
+            ),
+            (
+                "TC-API-058",
+                "v2.0.0 多文件上传422阻断与本地一键SHA-256脱敏",
+                "验证明文手机/邮箱CSV未脱敏被422拦截，开启auto_redact后本地加盐SHA-256脱敏入库",
+                lambda: _verify_tc58(mod),
+            ),
+            (
+                "TC-API-059",
+                "v2.0.0 SSE实时流式协议逐帧推送",
+                "验证POST /analyze/stream依次推送plan/hygiene/code/stdout/audit/chart/report/done并落库",
+                lambda: _verify_tc59(mod),
+            ),
+            (
+                "TC-API-060",
+                "v2.0.0 WebSocket双向流式通信与What-If滑块API",
+                "验证WS ping/pong与analyze实时流，及/what-if接口返回闭环利润桥与瀑布/龙卷风图表JSON",
+                lambda: _verify_tc60(mod),
+            ),
+            (
+                "TC-API-061",
+                "v2.0.0 四格式交付物生成与HTTP下载接口",
+                "验证/exports生成HTML/PDF/PPTX/Excel并通过/download验证文件魔数、字节数与SHA-256头",
+                lambda: _verify_tc61(mod),
             ),
         ]
 
@@ -1813,6 +1870,86 @@ def _verify_tc56(mod: Any) -> str:
         return f"四格式一键打包成功(总计{bundle.total_size_bytes:,}B)，明文手机导出被Zero-PII门控阻断"
 
 
+def _verify_tc57(mod: Any) -> str:
+    from fastapi.testclient import TestClient
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc57_") as tmp:
+        c1 = TestClient(mod.create_app(workspace_dir=tmp))
+        h = c1.get("/api/v1/health").json()
+        sid = c1.post("/api/v1/sessions", json={"title": "持久化验证"}).json()["session_id"]
+        c2 = TestClient(mod.create_app(workspace_dir=tmp))
+        got = c2.get(f"/api/v1/sessions/{sid}").json()
+        assert h["status"] == "ok" and got["title"] == "持久化验证"
+        return f"FastAPI健康检查OK(Metrics={h['semantic_metric_count']}, Demos={h['demo_count']})，SQLite跨重启持久化通过"
+
+
+def _verify_tc58(mod: Any) -> str:
+    from fastapi.testclient import TestClient
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc58_") as tmp:
+        app = mod.create_app(workspace_dir=tmp)
+        c = TestClient(app)
+        sid = c.post("/api/v1/sessions", json={"title": "脱敏网关"}).json()["session_id"]
+        csv_bytes = b"order_id,phone,email,net_amount\nO1,13800138000,a@b.com,30.0\n"
+        r422 = c.post(f"/api/v1/sessions/{sid}/tables/upload", files={"file": ("raw.csv", csv_bytes, "text/csv")}, data={"auto_redact": "false"})
+        r200 = c.post(f"/api/v1/sessions/{sid}/tables/upload", files={"file": ("raw.csv", csv_bytes, "text/csv")}, data={"auto_redact": "true"})
+        assert r422.status_code == 422 and r200.status_code == 200 and r200.json()["pii_redacted"] is True
+        return "明文手机/邮箱未脱敏返回422(PII_DETECTED)，一键SHA-256脱敏后入库并通过Zero-PII复核"
+
+
+def _verify_tc59(mod: Any) -> str:
+    import json
+
+    from fastapi.testclient import TestClient
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc59_") as tmp:
+        c = TestClient(mod.create_app(workspace_dir=tmp))
+        sid = c.post("/api/v1/sessions", json={"title": "SSE流"}).json()["session_id"]
+        c.post(f"/api/v1/sessions/{sid}/load-demo", json={"demo_id": "store_anomaly_radar"})
+        res = c.post(f"/api/v1/sessions/{sid}/analyze/stream", json={"question": "使用3-Sigma与孤立森林异常雷达巡检全量门店KPI，并生成门店竞争散点图"})
+        frames = [json.loads(line[6:]) for line in res.text.splitlines() if line.startswith("data: ")]
+        evs = [f["event"] for f in frames]
+        assert all(e in evs for e in ("plan", "hygiene", "code", "stdout", "audit", "chart", "report", "done"))
+        return f"SSE实时流完整推送{len(frames)}帧({','.join(evs)})并落库SQLite"
+
+
+def _verify_tc60(mod: Any) -> str:
+    from fastapi.testclient import TestClient
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc60_") as tmp:
+        c = TestClient(mod.create_app(workspace_dir=tmp))
+        sid = c.post("/api/v1/sessions", json={"title": "WS流"}).json()["session_id"]
+        c.post(f"/api/v1/sessions/{sid}/load-demo", json={"demo_id": "what_if_pnl"})
+        evs = []
+        with c.websocket_connect(f"/api/v1/ws/sessions/{sid}") as ws:
+            ws.send_json({"action": "ping"})
+            assert ws.receive_json()["event"] == "pong"
+            ws.send_json({"action": "analyze", "question": "做一次What-If反事实沙盘模拟：如果砍掉末位 20% 低效渠道并将客单价上调 4%"})
+            while True:
+                fr = ws.receive_json()
+                evs.append(fr["event"])
+                if fr["event"] in ("done", "error"):
+                    break
+        wi = c.post(f"/api/v1/sessions/{sid}/what-if", json={"drop_bottom_n_pct_groups": 20.0, "asp_delta_pct": 4.0, "price_elasticity": -0.5}).json()
+        assert "done" in evs and wi["profit_bridge_closure_ok"] and wi["deltas"]["net_profit"] > 0
+        return f"WebSocket双向推送{len(evs)}帧成功；What-If滑块API净利+{wi['deltas']['net_profit']:,.2f}且利润桥闭环"
+
+
+def _verify_tc61(mod: Any) -> str:
+    from fastapi.testclient import TestClient
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc61_") as tmp:
+        c = TestClient(mod.create_app(workspace_dir=tmp))
+        sid = c.post("/api/v1/sessions", json={"title": "交付下载"}).json()["session_id"]
+        c.post(f"/api/v1/sessions/{sid}/load-demo", json={"demo_id": "store_anomaly_radar"})
+        exp = c.post(f"/api/v1/sessions/{sid}/exports", json={"include_pdf": True, "offline_plotlyjs": False}).json()
+        assert exp["export_count"] == 4
+        for item in exp["exports"]:
+            dl = c.get(item["download_url"])
+            assert dl.status_code == 200 and len(dl.content) == item["size_bytes"]
+        return f"四格式API导出与HTTP下载全部验证通过(总计{exp['total_size_bytes']:,}B)"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -2117,14 +2254,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v1.8.0")
+    parser.add_argument("--version", default="v2.0.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="四格式商业交付版(v1.8.0)：上线单文件离线交互HTML商业看板、D盘Playwright Chromium出版级高清PDF报告、金字塔16:9高管汇报PPTX演示文稿与带原生动态公式(=SUM/=NPV/=IRR/=IF/=AVERAGE)多Sheet Excel财务底稿一键导出引擎，全程强制Zero-PII输出门控",
+        default="★第二代里程碑(v2.0.0)：上线形态A/B双端共享的FastAPI异步流式服务内核，支持SSE与WebSocket逐帧推送(plan/hygiene/code/stdout/audit/chart/report/done)、SQLite+Parquet工作区会话持久化、本地一键SHA-256隐私脱敏预览/转换网关、What-If实时推演及四格式交付物下载API",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

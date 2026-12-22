@@ -5,7 +5,7 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "1.8.0"
+version: "2.0.0"
 updated_at: "2026-12-22"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
@@ -41,6 +41,13 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "fastapi_streaming_gateway"
+      name: "★【第二代里程碑】FastAPI SSE/WebSocket 异步流式服务内核、SQLite 持久化与本地一键 SHA-256 脱敏网关 (v2.0.0)"
+      core_operators:
+        - "create_app"
+        - "WorkspaceSessionStore"
+        - "preview_dataframe_pii_redaction"
+        - "apply_one_click_sha256_redaction"
     - id: "four_format_deliverable_export"
       name: "四大商业办公交付物一键导出引擎 (HTML / Playwright PDF / 16:9 PPTX / 动态公式 Excel, v1.8.0)"
       core_operators:
