@@ -5,7 +5,7 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "1.5.0"
+version: "1.8.0"
 updated_at: "2026-12-22"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
@@ -41,6 +41,14 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "four_format_deliverable_export"
+      name: "四大商业办公交付物一键导出引擎 (HTML / Playwright PDF / 16:9 PPTX / 动态公式 Excel, v1.8.0)"
+      core_operators:
+        - "export_interactive_html_dashboard"
+        - "export_publication_pdf_report"
+        - "export_executive_pptx_deck"
+        - "export_formula_excel_workbook"
+        - "export_all_four_deliverables"
     - id: "visual_anomaly_radar"
       name: "智能商业可视化图表引擎 (10 类 Plotly 图表) 与 3-Sigma/孤立森林经营异常巡检雷达 (v1.5.0)"
       core_operators:

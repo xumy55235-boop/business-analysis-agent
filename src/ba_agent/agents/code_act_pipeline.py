@@ -59,6 +59,15 @@ from ba_agent.eda.data_hygiene import (
     load_compliant_business_table,
     profile_and_clean_dataset,
 )
+from ba_agent.export.deliverables import (
+    ExportBundleRequest,
+    build_demo_export_request,
+    export_all_four_deliverables,
+    export_executive_pptx_deck,
+    export_formula_excel_workbook,
+    export_interactive_html_dashboard,
+    export_publication_pdf_report,
+)
 from ba_agent.intel.market_rag import (
     HybridResearchKnowledgeBase,
     MarketIntelligenceClient,
@@ -1020,6 +1029,13 @@ class CodeActBusinessAgent:
         sandbox.namespace["build_shap_attribution_bar_chart"] = build_shap_attribution_bar_chart
         sandbox.namespace["build_sensitivity_tornado_chart"] = build_sensitivity_tornado_chart
         sandbox.namespace["build_store_competition_scatter_chart"] = build_store_competition_scatter_chart
+        sandbox.namespace["ExportBundleRequest"] = ExportBundleRequest
+        sandbox.namespace["build_demo_export_request"] = build_demo_export_request
+        sandbox.namespace["export_interactive_html_dashboard"] = export_interactive_html_dashboard
+        sandbox.namespace["export_publication_pdf_report"] = export_publication_pdf_report
+        sandbox.namespace["export_executive_pptx_deck"] = export_executive_pptx_deck
+        sandbox.namespace["export_formula_excel_workbook"] = export_formula_excel_workbook
+        sandbox.namespace["export_all_four_deliverables"] = export_all_four_deliverables
         try:
             # Stage 0 & Stage 1a: Zero-PII ingestion + Automated Data Hygiene + DuckDB registration
             for spec in tables:
@@ -1124,7 +1140,7 @@ class CodeActBusinessAgent:
             )
 
             return AgentPipelineResult(
-                version="1.5.0",
+                version="1.8.0",
                 plan=plan,
                 provenance_records=provenance_records,
                 hygiene_reports=hygiene_reports,

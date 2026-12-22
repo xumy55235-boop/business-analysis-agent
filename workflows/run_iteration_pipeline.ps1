@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v1.5.0",
-    [string]$Summary = "第二周首发版(v1.5.0)：上线10类高管级Plotly交互式商业可视化引擎(瀑布/漏斗/Cohort热力/RFM气泡/杜邦树/预测置信带/蒙特卡洛直方/SHAP条形/龙卷风/门店竞争散点图+场景自动推荐)与3-Sigma+IsolationForest双引擎全表经营异常主动巡检雷达"
+    [string]$Version = "v1.8.0",
+    [string]$Summary = "四格式商业交付版(v1.8.0)：上线单文件离线交互HTML商业看板、D盘Playwright Chromium出版级高清PDF报告、金字塔16:9高管汇报PPTX演示文稿与带原生动态公式(=SUM/=NPV/=IRR/=IF/=AVERAGE)多Sheet Excel财务底稿一键导出引擎，全程强制Zero-PII输出门控"
 )
 
 $ErrorActionPreference = "Stop"

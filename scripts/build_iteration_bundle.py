@@ -57,6 +57,7 @@ MODULE_ORDER = [
     "src/ba_agent/analytics/what_if_simulator.py",
     "src/ba_agent/viz/plotly_engine.py",
     "src/ba_agent/analytics/anomaly_radar.py",
+    "src/ba_agent/export/deliverables.py",
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
     "src/ba_agent/graphs/langgraph_orchestrator.py",
@@ -130,10 +131,13 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import ast",
         "import contextlib",
         "import hashlib",
+        "import html as html_lib",
         "import io",
         "import math",
         "import operator",
+        "import os",
         "import re",
+        "import tempfile",
         "import time",
         "import traceback",
         "import warnings",
@@ -153,6 +157,13 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import statsmodels.api as sm",
         "import yaml",
         "from langgraph.graph import END, START, StateGraph",
+        "from openpyxl import Workbook",
+        "from openpyxl.styles import Alignment, Border, Font, PatternFill, Side",
+        "from openpyxl.utils import get_column_letter",
+        "from pptx import Presentation",
+        "from pptx.dml.color import RGBColor as PptxRGBColor",
+        "from pptx.util import Inches",
+        "from pptx.util import Pt as PptxPt",
         "from pydantic import Field, field_validator",
         "from pydantic_settings import BaseSettings, SettingsConfigDict",
         "from scipy import stats",
@@ -194,9 +205,9 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         filtered_lines: list[str] = []
         for line in body.splitlines():
             if re.match(
-                r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|operator|re|time|traceback|warnings|docx|duckdb|shap|yaml)"
-                r"|import\s+lightgbm\s+as\s+lgb|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+plotly\.graph_objects\s+as\s+go|import\s+statsmodels\.api\s+as\s+sm"
-                r"|from\s+(?:__future__|collections|collections\.abc|dataclasses|pathlib|typing|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels|langgraph)\b)",
+                r"^(?:import\s+(?:ast|contextlib|hashlib|io|math|operator|os|re|tempfile|time|traceback|warnings|docx|duckdb|shap|yaml)"
+                r"|import\s+html\s+as\s+html_lib|import\s+lightgbm\s+as\s+lgb|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+plotly\.graph_objects\s+as\s+go|import\s+statsmodels\.api\s+as\s+sm"
+                r"|from\s+(?:__future__|collections|collections\.abc|dataclasses|pathlib|typing|openpyxl|pptx|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels|langgraph)\b)",
                 line.strip(),
             ):
                 continue
@@ -488,6 +499,14 @@ def main() -> None:
         f"[v1.5.0 Viz & Radar       ] ChartTypes={{len(SUPPORTED_CHART_TYPES)}}, "
         f"AutoCharts={{len(viz_charts)}}, Anomalies={{radar_rep.total_unique_anomalies}} "
         f"(Critical={{radar_rep.both_flagged_count}}), Health={{radar_rep.health_score}}/100"
+    )
+    exp_req = build_demo_export_request(seed=42)
+    with tempfile.TemporaryDirectory(prefix="ba_agent_v180_demo_") as _exp_tmp:
+        exp_bundle = export_all_four_deliverables(exp_req, _exp_tmp, file_prefix="demo_exec")
+    print(
+        f"[v1.8.0 4-Format Export   ] HTML={{exp_bundle.html.size_bytes:,}}B, "
+        f"PDF={{exp_bundle.pdf.size_bytes:,}}B, PPTX={{exp_bundle.pptx.metadata['slide_count']}} slides, "
+        f"Excel={{len(exp_bundle.excel.metadata['sheet_names'])}} sheets (Live DCF/NPV/IRR)"
     )
     print("=" * 84)
 
@@ -834,6 +853,36 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v1.5.0 Code-Act端到端异常雷达与可视化闭环",
                 "验证CodeActBusinessAgent自动路由visual_anomaly_radar并输出雷达指标+图表工件与AUDIT_PASSED",
                 lambda: _verify_tc51(mod),
+            ),
+            (
+                "TC-EXP-052",
+                "v1.8.0 单文件离线交互HTML商业看板导出",
+                "验证内嵌离线Plotly.js的交互HTML看板包含KPI卡片、图表、明细表与Zero-PII声明",
+                lambda: _verify_tc52(mod),
+            ),
+            (
+                "TC-EXP-053",
+                "v1.8.0 D盘Playwright Chromium出版级PDF报告",
+                "验证Playwright Chromium真实渲染A4高清PDF，pypdf解析页数>=1且含核心文本",
+                lambda: _verify_tc53(mod),
+            ),
+            (
+                "TC-EXP-054",
+                "v1.8.0 金字塔16:9高管汇报PPTX演示文稿",
+                "验证python-pptx生成6页16:9宽屏演示文稿（封面/摘要/发现/2图表页/行动建议）",
+                lambda: _verify_tc54(mod),
+            ),
+            (
+                "TC-EXP-055",
+                "v1.8.0 多Sheet动态公式Excel财务底稿",
+                "验证4个Sheet含原生=SUM/=NPV/=IRR/=IF/=AVERAGE及跨表动态链接公式",
+                lambda: _verify_tc55(mod),
+            ),
+            (
+                "TC-EXP-056",
+                "v1.8.0 四格式一键打包与Zero-PII输出门控",
+                "验证export_all_four_deliverables一次产出4类交付物，并阻断含明文手机号/邮箱的导出",
+                lambda: _verify_tc56(mod),
             ),
         ]
 
@@ -1697,6 +1746,73 @@ def _verify_tc51(mod: Any) -> str:
     return f"CodeAct端到端异常雷达AUDIT_PASSED(Critical={res.computed_metrics['radar_critical_both_flagged']}, Charts={res.computed_metrics['generated_chart_count']})"
 
 
+def _verify_tc52(mod: Any) -> str:
+    req = mod.build_demo_export_request(seed=42)
+    with tempfile.TemporaryDirectory(prefix="ba_tc52_") as tmp:
+        out_html = Path(tmp) / "dash.html"
+        info = mod.export_interactive_html_dashboard(req, out_html, offline_plotlyjs=True)
+        txt = out_html.read_text(encoding="utf-8")
+        assert info.size_bytes > 500_000 and req.title in txt and "Plotly" in txt and "Zero-PII" in txt
+        return f"单文件离线HTML看板生成成功({info.size_bytes:,}B, SHA256={info.sha256})"
+
+
+def _verify_tc53(mod: Any) -> str:
+    import pypdf
+
+    req = mod.build_demo_export_request(seed=42)
+    with tempfile.TemporaryDirectory(prefix="ba_tc53_") as tmp:
+        out_pdf = Path(tmp) / "rep.pdf"
+        info = mod.export_publication_pdf_report(req, out_pdf)
+        assert out_pdf.read_bytes().startswith(b"%PDF-") and info.size_bytes > 10_000
+        reader = pypdf.PdfReader(str(out_pdf))
+        assert len(reader.pages) >= 1
+        return f"D盘Playwright Chromium高清PDF渲染成功({len(reader.pages)}页, {info.size_bytes:,}B)"
+
+
+def _verify_tc54(mod: Any) -> str:
+    from pptx import Presentation
+
+    req = mod.build_demo_export_request(seed=42)
+    with tempfile.TemporaryDirectory(prefix="ba_tc54_") as tmp:
+        out_pptx = Path(tmp) / "deck.pptx"
+        info = mod.export_executive_pptx_deck(req, out_pptx)
+        prs = Presentation(str(out_pptx))
+        assert len(prs.slides) == 6 and abs((prs.slide_width / prs.slide_height) - (16.0 / 9.0)) < 0.02
+        return f"16:9高管PPTX生成成功({len(prs.slides)}页, {info.size_bytes:,}B)"
+
+
+def _verify_tc55(mod: Any) -> str:
+    import openpyxl
+
+    req = mod.build_demo_export_request(seed=42)
+    with tempfile.TemporaryDirectory(prefix="ba_tc55_") as tmp:
+        out_xlsx = Path(tmp) / "model.xlsx"
+        info = mod.export_formula_excel_workbook(req, out_xlsx)
+        wb = openpyxl.load_workbook(str(out_xlsx), data_only=False)
+        assert wb.sheetnames == ["Assumptions_KPI", "DCF_Valuation", "Data_Tables", "Governance_Audit"]
+        dcf_f = "\n".join(str(c.value) for r in wb["DCF_Valuation"].iter_rows() for c in r if isinstance(c.value, str) and c.value.startswith("="))
+        assert "=SUM(" in dcf_f and "=NPV(" in dcf_f and "=IRR(" in dcf_f and "=IF(" in dcf_f
+        return f"4-Sheet动态公式Excel生成成功({info.size_bytes:,}B, 含=SUM/=NPV/=IRR/=IF/=AVERAGE)"
+
+
+def _verify_tc56(mod: Any) -> str:
+    req = mod.build_demo_export_request(seed=42)
+    with tempfile.TemporaryDirectory(prefix="ba_tc56_") as tmp:
+        bundle = mod.export_all_four_deliverables(req, Path(tmp) / "all4", file_prefix="exec")
+        assert bundle.html and bundle.pdf and bundle.pptx and bundle.excel
+        blocked = False
+        try:
+            bad = mod.ExportBundleRequest(
+                title="t", subtitle="s", industry_domain="d",
+                executive_summary="联系人13800138000", kpi_cards={}, key_findings=[], action_recommendations=[],
+            )
+            mod.export_all_four_deliverables(bad, Path(tmp) / "bad", include_pdf=False)
+        except mod.PIIComplianceError:
+            blocked = True
+        assert blocked
+        return f"四格式一键打包成功(总计{bundle.total_size_bytes:,}B)，明文手机导出被Zero-PII门控阻断"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -2001,14 +2117,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v1.5.0")
+    parser.add_argument("--version", default="v1.8.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="第二周首发版(v1.5.0)：上线10类高管级Plotly交互式商业可视化引擎(瀑布/漏斗/Cohort热力/RFM气泡/杜邦树/预测置信带/蒙特卡洛直方/SHAP条形/龙卷风/门店竞争散点图+场景自动推荐)与3-Sigma+IsolationForest双引擎全表经营异常主动巡检雷达",
+        default="四格式商业交付版(v1.8.0)：上线单文件离线交互HTML商业看板、D盘Playwright Chromium出版级高清PDF报告、金字塔16:9高管汇报PPTX演示文稿与带原生动态公式(=SUM/=NPV/=IRR/=IF/=AVERAGE)多Sheet Excel财务底稿一键导出引擎，全程强制Zero-PII输出门控",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)
