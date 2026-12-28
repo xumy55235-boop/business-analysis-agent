@@ -155,6 +155,43 @@ class BaAgentApiClient {
     });
   }
 
+  /// Upload a locally SHA-256 redacted CSV table to the FastAPI session workspace.
+  Future<Map<String, dynamic>> uploadCsvText({
+    required String sessionId,
+    required String filename,
+    required String csvText,
+    bool autoRedact = false,
+  }) async {
+    final httpClient = HttpClient()..connectionTimeout = timeout;
+    final boundary = '----BaAgentFlutterBoundary${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      final uri = Uri.parse('$baseUrl/api/v1/sessions/$sessionId/tables/upload');
+      final req = await httpClient.postUrl(uri).timeout(timeout);
+      req.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'multipart/form-data; boundary=$boundary',
+      );
+      final sb = StringBuffer()
+        ..write('--$boundary\r\n')
+        ..write('Content-Disposition: form-data; name="auto_redact"\r\n\r\n')
+        ..write('${autoRedact ? "true" : "false"}\r\n')
+        ..write('--$boundary\r\n')
+        ..write('Content-Disposition: form-data; name="file"; filename="$filename"\r\n')
+        ..write('Content-Type: text/csv; charset=utf-8\r\n\r\n')
+        ..write(csvText)
+        ..write('\r\n--$boundary--\r\n');
+      req.add(utf8.encode(sb.toString()));
+      final resp = await req.close().timeout(timeout);
+      final body = await resp.transform(utf8.decoder).join().timeout(timeout);
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw HttpException('Upload CSV failed (${resp.statusCode}): $body');
+      }
+      return jsonDecode(body) as Map<String, dynamic>;
+    } finally {
+      httpClient.close(force: true);
+    }
+  }
+
   /// Consume real-time Server-Sent Events (`text/event-stream`) from FastAPI.
   Stream<StreamFrame> streamAnalysis({
     required String sessionId,

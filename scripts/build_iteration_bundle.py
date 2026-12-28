@@ -574,6 +574,10 @@ def main() -> None:
         "[v2.6.0 Morphology B Core ] Flutter 3.50 Windows+Android Client (flutter_app/) Ready | "
         "SSE Stream Protocol & Offline Zero-PII Demo Aligned"
     )
+    print(
+        "[v2.8.0 Morphology B Views] Executive Cockpit (5-Industry KPI + Traffic-Light Alerts + Gesture Charts) | "
+        "Syntax-Highlighted Code Advisor | Local FIPS 180-4 SHA-256 PII Import Wizard"
+    )
     print("=" * 84)
 
 
@@ -1051,6 +1055,18 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v2.6.0 Python FastAPI与Dart SSE客户端跨运行时实测握手",
                 "拉起真实Python FastAPI服务并运行Dart sse_handshake消费全量8类SSE帧与AUDIT_PASSED",
                 lambda: _verify_tc73(mod),
+            ),
+            (
+                "TC-MOB-074",
+                "v2.8.0 Flutter三大核心高管视图与Widget端到端测试",
+                "验证掌上驾驶舱/语法高亮代码顾问/本地SHA-256隐私向导通过flutter analyze与flutter test",
+                lambda: _verify_tc74(mod),
+            ),
+            (
+                "TC-MOB-075",
+                "v2.8.0 Dart与Python SHA-256逐字节一致及脱敏CSV直传入库",
+                "验证Dart端本地加盐SHA-256与Python完全一致，脱敏CSV直传FastAPI通过Zero-PII门控",
+                lambda: _verify_tc75(mod),
             ),
         ]
 
@@ -2363,6 +2379,40 @@ def _verify_tc73(mod: Any) -> str:
     return "Dart客户端实时消费Python FastAPI全量SSE流(plan..done)与AUDIT_PASSED握手成功"
 
 
+def _verify_tc74(mod: Any) -> str:
+    import os
+
+    _ = mod
+    fl_dir = PROJECT_ROOT / "flutter_app"
+    env = os.environ.copy()
+    env["PUB_CACHE"] = r"D:\dev\flutter\.pub-cache"
+    for cmd_args, expect in (
+        (["cmd", "/c", r"D:\dev\flutter\bin\flutter.bat", "analyze", "--no-pub"], "No issues found!"),
+        (["cmd", "/c", r"D:\dev\flutter\bin\flutter.bat", "test", "--no-pub"], "All tests passed!"),
+    ):
+        proc = subprocess.run(cmd_args, cwd=fl_dir, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False)
+        assert proc.returncode == 0 and expect in proc.stdout
+    return "Flutter三大视图(驾驶舱+手势图表/代码顾问/本地SHA-256向导)analyze零告警且Widget测试全绿"
+
+
+def _verify_tc75(mod: Any) -> str:
+    import os
+
+    fl_dir = PROJECT_ROOT / "flutter_app"
+    env = os.environ.copy()
+    env["PUB_CACHE"] = r"D:\dev\flutter\.pub-cache"
+    expected_hash = mod.anonymize_identifier("13800138000")
+    with tempfile.TemporaryDirectory(prefix="ba_tc75_") as tmp:
+        cfg = mod.DesktopAppConfig(port=0, workspace_dir=Path(tmp))
+        with mod.EmbeddedFastAPIServer(cfg) as srv:
+            proc = subprocess.run(
+                ["cmd", "/c", r"D:\dev\flutter\bin\dart.bat", "run", "bin/redacted_upload_probe.dart", srv.base_url],
+                cwd=fl_dir, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False,
+            )
+            assert proc.returncode == 0 and "[DART_REDACTED_UPLOAD_OK]" in proc.stdout and f"sha256_sample={expected_hash}" in proc.stdout and "uploaded=true" in proc.stdout
+    return "Dart与Python SHA-256逐字节一致，本地脱敏CSV直传FastAPI通过Zero-PII校验"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -2667,14 +2717,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v2.6.0")
+    parser.add_argument("--version", default="v2.8.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="第三周首发版(v2.6.0)【形态B启航】：基于D盘Flutter 3.50.2(Dart 3.14.2)新建跨平台Windows+Android工程(flutter_app/)，实现商业深浅双主题(ExecutiveTheme)、纯Dart REST+SSE流式客户端(BaAgentApiClient)、本地/局域网自动发现与离线Zero-PII演示模式，通过flutter analyze零告警、flutter test全绿及Dart<->Python实时SSE跨运行时握手验真",
+        default="【形态B核心界面】(v2.8.0)：Flutter端完整上线三大高管视图——①掌上高管驾驶舱（五大行业KPI磁贴、红黄绿异常预警卡、InteractiveViewer+CustomPainter手势缩放瀑布图与散点图）；②流式AI商业顾问页（语法高亮Python/SQL折叠卡与Critic审计徽章）；③移动端本地FIPS 180-4 SHA-256隐私脱敏向导（与Python哈希逐字节一致并直传FastAPI通过Zero-PII门控）",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

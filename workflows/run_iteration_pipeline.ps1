@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v2.6.0",
-    [string]$Summary = "第三周首发版(v2.6.0)【形态B启航】：基于D盘Flutter 3.50.2(Dart 3.14.2)新建跨平台Windows+Android工程(flutter_app/)，实现商业深浅双主题(ExecutiveTheme)、纯Dart REST+SSE流式客户端(BaAgentApiClient)、本地/局域网自动发现与离线Zero-PII演示模式，通过flutter analyze零告警、flutter test全绿及Dart<->Python实时SSE跨运行时握手验真"
+    [string]$Version = "v2.8.0",
+    [string]$Summary = "【形态B核心界面】(v2.8.0)：Flutter端完整上线三大高管视图——①掌上高管驾驶舱（五大行业KPI磁贴、红黄绿异常预警卡、InteractiveViewer+CustomPainter手势缩放瀑布图与散点图）；②流式AI商业顾问页（语法高亮Python/SQL折叠卡与Critic审计徽章）；③移动端本地FIPS 180-4 SHA-256隐私脱敏向导（与Python哈希逐字节一致并直传FastAPI通过Zero-PII门控）"
 )
 
 $ErrorActionPreference = "Stop"

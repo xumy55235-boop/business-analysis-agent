@@ -384,7 +384,7 @@ def _api_get_plotly_js() -> str:
 def create_app(
     workspace_dir: str | Path | None = None,
     *,
-    api_version: str = "2.6.0",
+    api_version: str = "2.8.0",
 ) -> FastAPI:
     """Create the FastAPI async streaming application shared by Morphology A & B."""
     ws_path = Path(workspace_dir) if workspace_dir else Path("./.ba_agent_workspace")

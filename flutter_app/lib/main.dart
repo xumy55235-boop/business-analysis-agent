@@ -1,6 +1,8 @@
-import 'package:ba_agent_flutter/models/agent_models.dart';
 import 'package:ba_agent_flutter/state/workbench_controller.dart';
 import 'package:ba_agent_flutter/theme/executive_theme.dart';
+import 'package:ba_agent_flutter/views/advisor_chat_view.dart';
+import 'package:ba_agent_flutter/views/cockpit_view.dart';
+import 'package:ba_agent_flutter/views/pii_import_wizard_view.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -47,7 +49,7 @@ class _BaAgentFlutterAppState extends State<BaAgentFlutterApp> {
       listenable: _controller,
       builder: (context, _) {
         return MaterialApp(
-          title: 'BA-Agent Studio (形态 B · v2.6.0)',
+          title: 'BA-Agent Studio (形态 B · v2.8.0)',
           debugShowCheckedModeBanner: false,
           theme: ExecutiveTheme.light(),
           darkTheme: ExecutiveTheme.dark(),
@@ -126,8 +128,20 @@ class _MorphologyBHomeShellState extends State<MorphologyBHomeShell> {
     final bodyContent = IndexedStack(
       index: _selectedNavIndex,
       children: [
-        _buildOverviewPane(ctrl),
-        _buildStreamConsolePane(ctrl),
+        CockpitView(
+          controller: ctrl,
+          onConfigureServer: _showServerConnectDialog,
+          onLaunchDemo: (demo) {
+            _questionController.text = demo.defaultQuestion;
+            setState(() => _selectedNavIndex = 1);
+            ctrl.runAnalysis(question: demo.defaultQuestion, demoId: demo.demoId);
+          },
+        ),
+        AdvisorChatView(
+          controller: ctrl,
+          questionController: _questionController,
+        ),
+        PiiImportWizardView(controller: ctrl),
         _buildMetricDictionaryPane(ctrl),
       ],
     );
@@ -138,7 +152,7 @@ class _MorphologyBHomeShellState extends State<MorphologyBHomeShell> {
           children: [
             const Flexible(
               child: Text(
-                'BA-Agent Studio · 形态 B (v2.6.0)',
+                'BA-Agent Studio · 形态 B (v2.8.0)',
                 overflow: TextOverflow.ellipsis,
               ),
             ),
@@ -192,9 +206,14 @@ class _MorphologyBHomeShellState extends State<MorphologyBHomeShell> {
                   label: Text('驾驶舱'),
                 ),
                 NavigationRailDestination(
-                  icon: Icon(Icons.stream_outlined),
-                  selectedIcon: Icon(Icons.stream),
-                  label: Text('SSE 流'),
+                  icon: Icon(Icons.smart_toy_outlined),
+                  selectedIcon: Icon(Icons.smart_toy),
+                  label: Text('AI 顾问'),
+                ),
+                NavigationRailDestination(
+                  icon: Icon(Icons.shield_outlined),
+                  selectedIcon: Icon(Icons.shield),
+                  label: Text('隐私导入'),
                 ),
                 NavigationRailDestination(
                   icon: Icon(Icons.menu_book_outlined),
@@ -213,150 +232,11 @@ class _MorphologyBHomeShellState extends State<MorphologyBHomeShell> {
               onDestinationSelected: (i) => setState(() => _selectedNavIndex = i),
               destinations: const [
                 NavigationDestination(icon: Icon(Icons.dashboard), label: '驾驶舱'),
-                NavigationDestination(icon: Icon(Icons.stream), label: 'SSE 流'),
+                NavigationDestination(icon: Icon(Icons.smart_toy), label: 'AI 顾问'),
+                NavigationDestination(icon: Icon(Icons.shield), label: '隐私导入'),
                 NavigationDestination(icon: Icon(Icons.menu_book), label: '指标词典'),
               ],
             ),
-    );
-  }
-
-  Widget _buildOverviewPane(WorkbenchController ctrl) {
-    final isLive = ctrl.connectionMode == ConnectionMode.live;
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          child: ListTile(
-            leading: Icon(
-              isLive ? Icons.check_circle : Icons.offline_bolt,
-              color: isLive ? ExecutiveTheme.emerald : ExecutiveTheme.amber,
-            ),
-            title: Text(isLive ? '已连接实时 FastAPI 服务' : '离线演示模式（支持一键切换实时服务）'),
-            subtitle: Text(ctrl.statusNotice ?? '就绪'),
-            trailing: FilledButton.tonal(
-              onPressed: _showServerConnectDialog,
-              child: const Text('配置服务'),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            _kpiTile('核心引擎版本', ctrl.health.version),
-            _kpiTile('支持 Plotly 图表', '${ctrl.health.supportedChartTypes.length} 类'),
-            _kpiTile('企业指标词典', '${ctrl.health.semanticMetricCount} 项'),
-            _kpiTile('Gemini 4 主规划', ctrl.health.plannerModel),
-          ],
-        ),
-        const SizedBox(height: 16),
-        const Text(
-          '五大行业一键演示舱',
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 8),
-        ...ctrl.demos.map(
-          (d) => Card(
-            child: ListTile(
-              title: Text(d.title),
-              subtitle: Text(d.industryDomain),
-              trailing: const Icon(Icons.play_arrow),
-              onTap: () {
-                _questionController.text = d.defaultQuestion;
-                setState(() => _selectedNavIndex = 1);
-                ctrl.runAnalysis(question: d.defaultQuestion, demoId: d.demoId);
-              },
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStreamConsolePane(WorkbenchController ctrl) {
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  key: const Key('input_question'),
-                  controller: _questionController,
-                  decoration: const InputDecoration(
-                    labelText: '输入商业分析指令（SSE 实时流式推送）',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              FilledButton.icon(
-                key: const Key('btn_run_stream'),
-                onPressed: ctrl.isStreaming
-                    ? null
-                    : () => ctrl.runAnalysis(question: _questionController.text),
-                icon: const Icon(Icons.send),
-                label: Text(ctrl.isStreaming ? '推演中...' : '发送分析'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: ctrl.streamFrames.isEmpty
-                ? const Center(
-                    child: Text('点击“发送分析”或选择演示舱，实时查看 plan/code/audit/chart/report 逐帧流。'),
-                  )
-                : ListView.builder(
-                    itemCount: ctrl.streamFrames.length,
-                    itemBuilder: (context, idx) => _buildFrameCard(ctrl.streamFrames[idx]),
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFrameCard(StreamFrame frame) {
-    final badgeColor = frame.event == 'audit'
-        ? ExecutiveTheme.emerald
-        : frame.event == 'error'
-            ? ExecutiveTheme.coral
-            : ExecutiveTheme.sky;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: badgeColor.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    '#${frame.seq} ${frame.event.toUpperCase()}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: badgeColor,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              frame.data.toString(),
-              style: const TextStyle(fontSize: 12),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -374,28 +254,6 @@ class _MorphologyBHomeShellState extends State<MorphologyBHomeShell> {
           ),
         );
       },
-    );
-  }
-
-  Widget _kpiTile(String label, String value) {
-    return SizedBox(
-      width: 190,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: const TextStyle(fontSize: 11, color: Colors.grey)),
-              const SizedBox(height: 6),
-              Text(
-                value,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

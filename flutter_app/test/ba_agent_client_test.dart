@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:ba_agent_flutter/main.dart';
 import 'package:ba_agent_flutter/services/api_stream_client.dart';
 import 'package:ba_agent_flutter/state/workbench_controller.dart';
+import 'package:ba_agent_flutter/utils/local_pii_redactor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -26,6 +27,27 @@ data: {"event":"done","seq":3,"timestamp":"2026-12-28T04:00:02Z","data":{"chart_
     expect(frames[1].data['verdict'], 'AUDIT_PASSED');
   });
 
+  test('Pure-Dart SHA-256 matches FIPS 180-4 & local CSV PII redaction removes all plaintext', () {
+    // Standard FIPS 180-4 test vector: sha256("abc")
+    expect(
+      LocalPiiRedactor.sha256Hex('abc'),
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    );
+
+    const dirtyCsv = 'order_id,phone,email,net_amount\n'
+        'O1,13800138000,alice@example.com,45.0\n'
+        'O2,13912345678,bob@example.com,58.5\n';
+    final scan = LocalPiiRedactor.scanCsv(dirtyCsv);
+    expect(scan.hasPii, isTrue);
+    expect(scan.findings.length, 2);
+
+    final redacted = LocalPiiRedactor.redactCsv(dirtyCsv);
+    expect(redacted.postScanPassed, isTrue);
+    expect(redacted.valuesHashed, 4);
+    expect(redacted.redactedCsv.contains('13800138000'), isFalse);
+    expect(redacted.redactedCsv.contains('alice@example.com'), isFalse);
+  });
+
   test('BaAgentApiClient talks REST + SSE + discovery against real HTTP server', () async {
     final prevOverrides = HttpOverrides.current;
     HttpOverrides.global = null;
@@ -35,7 +57,7 @@ data: {"event":"done","seq":3,"timestamp":"2026-12-28T04:00:02Z","data":{"chart_
         req.response.headers.contentType = ContentType.json;
         req.response.write(jsonEncode({
           'status': 'ok',
-          'version': '2.6.0',
+          'version': '2.8.0',
           'zero_pii_redline': true,
           'supported_chart_types': ['store_scatter', 'waterfall_attribution'],
           'semantic_metric_count': 15,
@@ -83,28 +105,55 @@ data: {"event":"done","seq":3,"timestamp":"2026-12-28T04:00:02Z","data":{"chart_
     }
   });
 
-  testWidgets('BaAgentFlutterApp renders shell, toggles theme & replays offline demo stream',
-      (tester) async {
-    final controller = WorkbenchController();
-    await tester.pumpWidget(
-      BaAgentFlutterApp(autoDiscover: false, controller: controller),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'Morphology B v2.8.0 renders Cockpit, Advisor Code Card & PII Redaction Wizard',
+    (tester) async {
+      final controller = WorkbenchController();
+      await tester.pumpWidget(
+        BaAgentFlutterApp(autoDiscover: false, controller: controller),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.textContaining('BA-Agent Studio'), findsOneWidget);
-    expect(find.text('Zero-PII'), findsOneWidget);
-    expect(controller.connectionMode, ConnectionMode.offlineDemo);
+      // View 1: Executive Cockpit (industry chip switching + traffic-light alerts + chart toggle)
+      expect(find.textContaining('BA-Agent Studio'), findsOneWidget);
+      expect(find.text('Zero-PII'), findsOneWidget);
+      expect(find.textContaining('CRITICAL'), findsWidgets);
 
-    // Toggle light -> dark theme
-    expect(controller.themeMode, ThemeMode.light);
-    await tester.tap(find.byKey(const Key('btn_theme_toggle')));
-    await tester.pumpAndSettle();
-    expect(controller.themeMode, ThemeMode.dark);
+      await tester.tap(find.byKey(const Key('chip_industry_SaaS订阅')));
+      await tester.pumpAndSettle();
+      expect(find.text('105.0%'), findsOneWidget);
 
-    // Trigger offline demo analysis stream
-    await controller.runAnalysis(question: '巡检门店异常');
-    await tester.pumpAndSettle();
-    expect(controller.streamFrames.length, 5);
-    expect(controller.streamFrames.last.event, 'done');
-  });
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('btn_switch_cockpit_chart')),
+        200,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('cockpit_list')),
+          matching: find.byType(Scrollable),
+        ).first,
+      );
+      await tester.tap(find.byKey(const Key('btn_switch_cockpit_chart')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('散点图'), findsWidgets);
+
+      // View 2: Streaming AI Advisor (code folding card + AUDIT_PASSED badge)
+      await tester.tap(find.text('AI 顾问'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_run_stream')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('AUDIT_PASSED'), findsWidgets);
+      expect(find.textContaining('透明执行代码'), findsOneWidget);
+
+      // View 3: Mobile Data Import & Local SHA-256 PII Redaction Wizard
+      await tester.tap(find.text('隐私导入'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_local_pii_scan')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('拦截预警'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('btn_local_sha256_redact')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Zero-PII 门控复核通过'), findsOneWidget);
+      expect(find.textContaining('脱敏完成'), findsOneWidget);
+    },
+  );
 }

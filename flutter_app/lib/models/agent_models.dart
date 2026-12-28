@@ -150,7 +150,7 @@ class StreamFrame {
 class OfflineDemoFixtures {
   static const ServerHealthInfo health = ServerHealthInfo(
     status: 'offline_demo',
-    version: '2.6.0',
+    version: '2.8.0',
     zeroPiiRedline: true,
     supportedChartTypes: [
       'waterfall_attribution',
@@ -260,7 +260,7 @@ class OfflineDemoFixtures {
             'H1: 联合 3-Sigma 与 Isolation Forest 定位跨指标利润倒挂门店',
             'H2: 评估门店健康度评分并生成四象限竞争力洞察',
           ],
-          'version': '2.6.0',
+          'version': '2.8.0',
         },
       ),
       StreamFrame(
