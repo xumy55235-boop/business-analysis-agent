@@ -23,6 +23,10 @@ from ba_agent.compliance.privacy_guard import (
     anonymize_identifier,
     scan_dataframe_for_pii,
 )
+from ba_agent.eda.enterprise_scale_io import (
+    load_resilient_csv_bytes,
+    load_resilient_excel_bytes,
+)
 
 
 @dataclass(frozen=True)
@@ -95,18 +99,16 @@ def _redaction_mask_preview(raw_val: str) -> str:
 
 
 def load_tabular_bytes(filename: str, raw_bytes: bytes) -> pd.DataFrame:
-    """Load uploaded CSV / Excel / Parquet / JSON bytes into a DataFrame."""
+    """Load uploaded CSV / Excel / Parquet / JSON bytes with GBK/BOM & merged-cell Excel resilience."""
     suffix = Path(filename).suffix.lower()
-    buf = io.BytesIO(raw_bytes)
     if suffix == ".csv":
-        for enc in ("utf-8-sig", "utf-8", "gbk", "gb18030"):
-            try:
-                buf.seek(0)
-                return pd.read_csv(buf, encoding=enc)
-            except UnicodeDecodeError:
-                continue
-        raise ValueError(f"Unable to decode CSV file '{filename}' as UTF-8 or GBK.")
-    if suffix in (".xlsx", ".xls"):
+        df, _ = load_resilient_csv_bytes(raw_bytes, filename=filename)
+        return df
+    if suffix == ".xlsx":
+        df, _ = load_resilient_excel_bytes(raw_bytes, filename=filename)
+        return df
+    buf = io.BytesIO(raw_bytes)
+    if suffix == ".xls":
         return pd.read_excel(buf)
     if suffix == ".parquet":
         return pd.read_parquet(buf)

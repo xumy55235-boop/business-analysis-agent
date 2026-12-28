@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v3.2.0",
-    [string]$Summary = "【多模态视觉与语音BI】(v3.2.0)：上线Gemini 4多模态财报/图表截图结构化识读+Python沙箱财务复算与Zero-PII视觉拦截引擎；上线Gemini Transcribe 1语音BI提问术语校准与Gemini 3.8 Flash TTS高管音频简报WAV合成，并在形态A与形态B双端同步集成"
+    [string]$Version = "v3.4.0",
+    [string]$Summary = "【校准评测台与企业级容错加固】(v3.4.0)：上线gemini-decision-1/2四维自动化校准评测台（数值勾稽/因果严谨/行动可执行/Zero-PII硬阻断）；实测1,000,000行DuckDB列式聚合亚秒级闭环；全面升级上传网关支持GBK/GB18030/UTF-8-SIG乱码分号货币CSV及合并单元格多级表头复杂Excel无损拍平"
 )
 
 $ErrorActionPreference = "Stop"

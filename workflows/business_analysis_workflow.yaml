@@ -5,7 +5,7 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "3.2.0"
+version: "3.4.0"
 updated_at: "2026-12-28"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
@@ -41,6 +41,14 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "decision_eval_harness_and_enterprise_hardening"
+      name: "【校准评测与企业级加固】gemini-decision-1/2 四维报告校准评测台、百万行 DuckDB 亚秒聚合优化与乱码 CSV/合并单元格多级表头 Excel 容错引擎 (v3.4.0)"
+      core_operators:
+        - "evaluate_business_report"
+        - "run_batch_evaluation_harness"
+        - "run_million_row_duckdb_benchmark"
+        - "load_resilient_csv_bytes"
+        - "load_resilient_excel_bytes"
     - id: "multimodal_vision_and_voice_bi"
       name: "【多模态视觉与语音 BI】Gemini 4 财报/图表截图 OCR 沙箱复算、语音 BI 提问校准与高管 WAV 音频简报播报 (v3.2.0)"
       core_operators:

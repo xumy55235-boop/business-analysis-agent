@@ -45,6 +45,7 @@ MODULE_ORDER = [
     "src/ba_agent/config.py",
     "src/ba_agent/prompts/loader.py",
     "src/ba_agent/compliance/privacy_guard.py",
+    "src/ba_agent/eda/enterprise_scale_io.py",
     "src/ba_agent/compliance/redaction_gateway.py",
     "src/ba_agent/sandbox/executor.py",
     "src/ba_agent/domain/chain_retail.py",
@@ -61,6 +62,7 @@ MODULE_ORDER = [
     "src/ba_agent/analytics/anomaly_radar.py",
     "src/ba_agent/export/deliverables.py",
     "src/ba_agent/multimodal/vision_voice.py",
+    "src/ba_agent/evaluation/decision_harness.py",
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
     "src/ba_agent/graphs/langgraph_orchestrator.py",
@@ -139,6 +141,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import ast",
         "import base64",
         "import contextlib",
+        "import csv",
         "import hashlib",
         "import html as html_lib",
         "import importlib.metadata",
@@ -183,7 +186,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "from fastapi.middleware.cors import CORSMiddleware",
         "from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse",
         "from langgraph.graph import END, START, StateGraph",
-        "from openpyxl import Workbook",
+        "from openpyxl import Workbook, load_workbook",
         "from openpyxl.styles import Alignment, Border, Font, PatternFill, Side",
         "from openpyxl.utils import get_column_letter",
         "from PIL import Image, ImageDraw, PngImagePlugin",
@@ -232,7 +235,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         filtered_lines: list[str] = []
         for line in body.splitlines():
             if re.match(
-                r"^(?:import\s+(?:argparse|ast|base64|contextlib|hashlib|importlib\.metadata|io|json|math|operator|os|platform|re|shutil|socket|sqlite3|struct|tempfile|threading|time|traceback|uuid|warnings|wave|webbrowser|docx|duckdb|httpx|shap|uvicorn|yaml)"
+                r"^(?:import\s+(?:argparse|ast|base64|contextlib|csv|hashlib|importlib\.metadata|io|json|math|operator|os|platform|re|shutil|socket|sqlite3|struct|tempfile|threading|time|traceback|uuid|warnings|wave|webbrowser|docx|duckdb|httpx|shap|uvicorn|yaml)"
                 r"|import\s+html\s+as\s+html_lib|import\s+lightgbm\s+as\s+lgb|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+plotly\.graph_objects\s+as\s+go|import\s+statsmodels\.api\s+as\s+sm"
                 r"|from\s+(?:__future__|collections|collections\.abc|dataclasses|datetime|fastapi|pathlib|typing|openpyxl|PIL|pptx|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels|langgraph)\b)",
                 line.strip(),
@@ -596,6 +599,14 @@ def main() -> None:
         f"[v3.2.0 Vision & Voice BI ] VisionRows={{len(_mm_vis.extracted_df)}}, "
         f"YoY={{_mm_vis.sandbox_verified_metrics.get('yoy_revenue_growth_pct')}}%, "
         f"VoiceNorm={{_mm_tr.normalized_bi_question}}, BriefingWAV={{_mm_br.size_bytes:,}}B ({{_mm_br.duration_seconds}}s)"
+    )
+    _evl_sum = run_batch_evaluation_harness(allow_online=False)
+    _bm_1m = run_million_row_duckdb_benchmark(row_count=1_000_000, threads=4)
+    _df_xl_demo, _rep_xl_demo = load_resilient_excel_bytes(build_complex_merged_excel_benchmark_bytes(), filename="q3_merged.xlsx")
+    print(
+        f"[v3.4.0 Eval & 1M Hardening] EvalGold={{_evl_sum.mean_gold_score_5pt}}/5 vs Weak={{_evl_sum.mean_weak_score_5pt}}/5 (PIIRecall={{_evl_sum.pii_violation_recall_pct}}%), "
+        f"1M_DuckDB={{_bm_1m.query_elapsed_ms}}ms ({{_bm_1m.rows_per_second:,.0f}} rows/s), "
+        f"MergedExcel={{len(_df_xl_demo)}}x{{len(_df_xl_demo.columns)}} (Unmerged={{_rep_xl_demo.merged_cells_unmerged}})"
     )
     print("=" * 84)
 
@@ -1122,6 +1133,30 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v3.2.0 FastAPI视觉与语音REST端点、双端控件与Dart跨运行时端到端验收",
                 "验证/vision/extract、/voice/query、/voice/briefing(audio/wav)及Dart真实上传PNG+下载WAV逐字节验真",
                 lambda: _verify_tc81(mod),
+            ),
+            (
+                "TC-EVL-082",
+                "v3.4.0 Gemini Decisions 四维校准评测台(数值/因果/行动/Zero-PII)",
+                "验证Gold报告获A级高分、数值矛盾草稿低分驳回、含明文手机号/邮箱报告强制BLOCKED_PII(召回率100%)",
+                lambda: _verify_tc82(mod),
+            ),
+            (
+                "TC-PRF-083",
+                "v3.4.0 百万行级(1,000,000行) DuckDB列式聚合性能与财务闭合压测",
+                "实测生成并聚合1,000,000行全渠道交易流水，核验20组汇总精确闭合与2.5秒内亚秒级查询吞吐",
+                lambda: _verify_tc83(mod),
+            ),
+            (
+                "TC-IO-084",
+                "v3.4.0 极端脏文件容错(GBK/GB18030/BOM分号CSV与合并单元格多级表头Excel)",
+                "验证GB18030/UTF-8-SIG乱码分号货币CSV自动修复，以及含合并横幅+双层表头+纵向合并单元格Excel无损拍平",
+                lambda: _verify_tc84(mod),
+            ),
+            (
+                "TC-API-085",
+                "v3.4.0 FastAPI评测台、百万行压测接口与GBK/复杂Excel上传脱敏端到端",
+                "验证/evaluate、/golden-benchmark、/benchmarks/million-row以及GBK含隐私CSV拦截与一键SHA-256脱敏入库",
+                lambda: _verify_tc85(mod),
             ),
         ]
 
@@ -2590,6 +2625,48 @@ def _verify_tc81(mod: Any) -> str:
     return "FastAPI视觉/语音三端点与Dart跨运行时上传PNG+下载WAV逐字节SHA-256验真闭环通过"
 
 
+def _verify_tc82(mod: Any) -> str:
+    s = mod.run_batch_evaluation_harness(allow_online=False)
+    assert s.total_cases == 4 and s.passed_cases == 2 and s.gold_vs_weak_margin >= 2.0 and s.pii_violation_recall_pct == 100.0
+    return f"四维校准评测台通过：Gold均值={s.mean_gold_score_5pt}/5 vs Weak={s.mean_weak_score_5pt}/5，PII阻断召回=100%"
+
+
+def _verify_tc83(mod: Any) -> str:
+    bm = mod.run_million_row_duckdb_benchmark(row_count=1_000_000, threads=4)
+    assert bm.row_count == 1_000_000 and bm.accounting_closed and bm.zero_pii_passed and bm.query_elapsed_ms < 2500.0
+    return f"百万行DuckDB聚合闭环通过：1,000,000行查询耗时{bm.query_elapsed_ms}ms({bm.rows_per_second:,.0f} rows/s)"
+
+
+def _verify_tc84(mod: Any) -> str:
+    gbk = "2026Q3台账\n\n门店;区域;毛GMV;净实收\nS1;华东;¥1,200.50;¥1,000.00\nS2;华南;¥800.00;¥700.00\n".encode("gb18030")
+    df_g, rep_g = mod.load_resilient_csv_bytes(gbk, filename="erp_gbk.csv")
+    assert rep_g.detected_encoding in ("gb18030", "gbk") and round(float(df_g["毛GMV"].sum()), 2) == 2000.50
+    df_x, rep_x = mod.load_resilient_excel_bytes(mod.build_complex_merged_excel_benchmark_bytes(), filename="merged.xlsx")
+    assert rep_x.merged_cells_unmerged >= 7 and rep_x.multi_header_rows_flattened == 2 and round(float(df_x["盈利核算_净实收"].sum()), 2) == 79420.0
+    return f"GB18030分号货币CSV({rep_g.detected_encoding})与合并单元格双层表头Excel({rep_x.merged_cells_unmerged}处解合并)无损解析通过"
+
+
+def _verify_tc85(mod: Any) -> str:
+    from fastapi.testclient import TestClient
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc85_") as tmp:
+        app = mod.create_app(workspace_dir=Path(tmp) / "ws", api_version="3.4.0")
+        cli = TestClient(app)
+        gb = cli.get("/api/v1/evaluation/golden-benchmark").json()
+        mr = cli.post("/api/v1/benchmarks/million-row", json={"row_count": 1_000_000}).json()
+        sid = cli.post("/api/v1/sessions", json={"title": "v340"}).json()["session_id"]
+        up_x = cli.post(
+            f"/api/v1/sessions/{sid}/tables/upload",
+            files={"file": ("m.xlsx", mod.build_complex_merged_excel_benchmark_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        gbk_pii = "单号;手机号;净实收\nO1;13800138000;￥99.00\n".encode("gbk")
+        up_blk = cli.post(f"/api/v1/sessions/{sid}/tables/upload", files={"file": ("g.csv", gbk_pii, "text/csv")}, data={"auto_redact": "false"})
+        up_ok = cli.post(f"/api/v1/sessions/{sid}/tables/upload", files={"file": ("g.csv", gbk_pii, "text/csv")}, data={"auto_redact": "true"})
+        assert gb["pii_violation_recall_pct"] == 100.0 and mr["row_count"] == 1_000_000
+        assert up_x.status_code == 200 and up_blk.status_code == 422 and up_ok.status_code == 200 and up_ok.json()["pii_redacted"]
+    return "FastAPI评测台、百万行压测接口及复杂Excel/GBK含隐私CSV脱敏上传端到端全部通过"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -2776,6 +2853,7 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     from ba_agent.analytics.what_if_simulator import generate_channel_pnl_benchmark
     from ba_agent.domain.multi_industry import generate_all_synthetic_benchmarks
     from ba_agent.eda.data_hygiene import generate_dirty_omniretail_benchmark
+    from ba_agent.eda.enterprise_scale_io import run_million_row_duckdb_benchmark
     from ba_agent.graphs.langgraph_orchestrator import generate_multitable_retail_schema
     from ba_agent.intel.market_rag import generate_market_intel_benchmarks
     from ba_agent.multimodal.vision_voice import generate_synthetic_filing_chart_image
@@ -2791,7 +2869,8 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     _, pnl_prov = generate_channel_pnl_benchmark(seed=42)
     _, radar_prov, _ = generate_store_anomaly_radar_benchmark(seed=42)
     _, _, vision_prov = generate_synthetic_filing_chart_image()
-    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov, peer_prov, *star_provs, pnl_prov, radar_prov, vision_prov]
+    bm_1m_prov = run_million_row_duckdb_benchmark(row_count=1_000_000, threads=4).provenance
+    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov, peer_prov, *star_provs, pnl_prov, radar_prov, vision_prov, bm_1m_prov]
 
     # 6. Generate File 2: `test_cases_and_records_<version>.docx` (Microsoft Word)
     now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -2896,14 +2975,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v3.2.0")
+    parser.add_argument("--version", default="v3.4.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="【多模态视觉与语音BI】(v3.2.0)：上线Gemini 4多模态财报/图表截图结构化识读+Python沙箱财务复算与Zero-PII视觉拦截引擎；上线Gemini Transcribe 1语音BI提问术语校准与Gemini 3.8 Flash TTS高管音频简报WAV合成，并在形态A与形态B双端同步集成",
+        default="【校准评测台与企业级容错加固】(v3.4.0)：上线gemini-decision-1/2四维自动化校准评测台（数值勾稽/因果严谨/行动可执行/Zero-PII硬阻断）；实测1,000,000行DuckDB列式聚合亚秒级闭环；全面升级上传网关支持GBK/GB18030/UTF-8-SIG乱码分号货币CSV及合并单元格多级表头复杂Excel无损拍平",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

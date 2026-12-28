@@ -27,7 +27,7 @@ class ServerHealthInfo {
     final models = (json['gemini_models'] as Map<String, dynamic>?) ?? const {};
     return ServerHealthInfo(
       status: (json['status'] ?? 'unknown').toString(),
-      version: (json['version'] ?? '3.2.0').toString(),
+      version: (json['version'] ?? '3.4.0').toString(),
       zeroPiiRedline: json['zero_pii_redline'] == true,
       supportedChartTypes: ((json['supported_chart_types'] as List<dynamic>?) ??
               const [])
@@ -391,7 +391,7 @@ class StreamFrame {
 class OfflineDemoFixtures {
   static const ServerHealthInfo health = ServerHealthInfo(
     status: 'offline_demo',
-    version: '3.2.0',
+    version: '3.4.0',
     zeroPiiRedline: true,
     supportedChartTypes: [
       'waterfall_attribution',
@@ -501,7 +501,7 @@ class OfflineDemoFixtures {
             'H1: 联合 3-Sigma 与 Isolation Forest 定位跨指标利润倒挂门店',
             'H2: 评估门店健康度评分并生成四象限竞争力洞察',
           ],
-          'version': '3.2.0',
+          'version': '3.4.0',
         },
       ),
       StreamFrame(

@@ -56,6 +56,12 @@ from ba_agent.compliance.redaction_gateway import (
 from ba_agent.config import AgentSettings
 from ba_agent.domain.multi_industry import compute_dcf_valuation
 from ba_agent.eda.data_hygiene import generate_dirty_omniretail_benchmark
+from ba_agent.eda.enterprise_scale_io import run_million_row_duckdb_benchmark
+from ba_agent.evaluation.decision_harness import (
+    EvaluationCaseInput,
+    evaluate_business_report,
+    run_batch_evaluation_harness,
+)
 from ba_agent.export.deliverables import (
     ExportBundleRequest,
     export_all_four_deliverables,
@@ -133,6 +139,19 @@ class VoiceBriefingRequestPayload(BaseModel):
     voice: str = "Kore"
     style: str = "calm, authoritative, executive briefing tone"
     allow_online: bool = False
+
+
+class EvaluateReportPayload(BaseModel):
+    title: str | None = None
+    report_markdown: str | None = None
+    computed_metrics: dict[str, Any] | None = None
+    audit_verdict: str | None = None
+    allow_online: bool = False
+
+
+class MillionRowBenchmarkPayload(BaseModel):
+    row_count: int = Field(default=1_000_000, ge=10_000, le=5_000_000)
+    threads: int = Field(default=4, ge=1, le=16)
 
 
 DEMO_CATALOG: list[dict[str, str]] = [
@@ -438,7 +457,7 @@ def _api_detect_lan_ipv4_addresses() -> list[str]:
 def create_app(
     workspace_dir: str | Path | None = None,
     *,
-    api_version: str = "3.2.0",
+    api_version: str = "3.4.0",
 ) -> FastAPI:
     """Create the FastAPI async streaming application shared by Morphology A & B."""
     ws_path = Path(workspace_dir) if workspace_dir else Path("./.ba_agent_workspace")
@@ -498,6 +517,8 @@ def create_app(
             "zero_pii_redline": True,
             "multimodal_vision_ready": True,
             "voice_bi_ready": True,
+            "decision_eval_harness_ready": True,
+            "million_row_duckdb_ready": True,
             "supported_chart_types": list(SUPPORTED_CHART_TYPES),
             "semantic_metric_count": len(semantic_layer.list_metrics()),
             "demo_count": len(DEMO_CATALOG),
@@ -1177,6 +1198,76 @@ def create_app(
             "zero_pii_passed": art.zero_pii_passed,
             "script_text": art.script_text,
             "audio_base64": base64.b64encode(art.wav_bytes).decode("ascii"),
+        }
+
+    @app.post("/api/v1/sessions/{session_id}/evaluate")
+    def evaluate_session_report(
+        session_id: str,
+        payload: EvaluateReportPayload,
+    ) -> dict[str, Any]:
+        try:
+            sess = store.get_session(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        assistant_msgs = [m for m in sess["messages"] if m["role"] == "assistant"]
+        latest = assistant_msgs[-1] if assistant_msgs else None
+        report_md = (
+            payload.report_markdown
+            if payload.report_markdown is not None
+            else (latest["content"] if latest else f"# {sess['title']}\n尚无分析报告内容。")
+        )
+        metrics = (
+            payload.computed_metrics
+            if payload.computed_metrics is not None
+            else (latest["metrics"] if latest and latest["metrics"] else {})
+        )
+        verdict = (
+            payload.audit_verdict
+            if payload.audit_verdict is not None
+            else (latest["audit_verdict"] if latest and latest["audit_verdict"] else "AUDIT_PASSED")
+        )
+        case = EvaluationCaseInput(
+            case_id=f"eval_{session_id}",
+            title=payload.title or sess["title"],
+            report_markdown=report_md,
+            computed_metrics=metrics,
+            audit_verdict=verdict,
+        )
+        res = evaluate_business_report(case, allow_online=payload.allow_online, settings=settings)
+        return {"session_id": session_id, "evaluation": res.to_dict()}
+
+    @app.get("/api/v1/evaluation/golden-benchmark")
+    def run_golden_evaluation_benchmark(allow_online: bool = False) -> dict[str, Any]:
+        summary = run_batch_evaluation_harness(allow_online=allow_online, settings=settings)
+        return {
+            "total_cases": summary.total_cases,
+            "passed_cases": summary.passed_cases,
+            "pass_rate_pct": summary.pass_rate_pct,
+            "mean_overall_score_5pt": summary.mean_overall_score_5pt,
+            "mean_gold_score_5pt": summary.mean_gold_score_5pt,
+            "mean_weak_score_5pt": summary.mean_weak_score_5pt,
+            "gold_vs_weak_margin": summary.gold_vs_weak_margin,
+            "pii_violation_recall_pct": summary.pii_violation_recall_pct,
+            "results": [r.to_dict() for r in summary.results],
+        }
+
+    @app.post("/api/v1/benchmarks/million-row")
+    def run_million_row_benchmark_api(payload: MillionRowBenchmarkPayload) -> dict[str, Any]:
+        bm = run_million_row_duckdb_benchmark(row_count=payload.row_count, threads=payload.threads)
+        return {
+            "dataset_id": bm.dataset_id,
+            "row_count": bm.row_count,
+            "generation_elapsed_ms": bm.generation_elapsed_ms,
+            "query_elapsed_ms": bm.query_elapsed_ms,
+            "rows_per_second": bm.rows_per_second,
+            "total_gross_gmv": bm.total_gross_gmv,
+            "total_net_revenue": bm.total_net_revenue,
+            "effective_subsidy_rate_pct": bm.effective_subsidy_rate_pct,
+            "accounting_closed": bm.accounting_closed,
+            "zero_pii_passed": bm.zero_pii_passed,
+            "group_count": len(bm.region_channel_summary),
+            "top_groups": bm.region_channel_summary[:5],
         }
 
     @app.get("/api/v1/exports/{export_id}/download")
