@@ -54,7 +54,7 @@ def _desktop_get_pywebview_version() -> str | None:
 class DesktopAppConfig:
     """Configuration for launching the Morphology A native desktop window App."""
 
-    title: str = "BA-Agent Studio — 综合性商业分析智能体桌面版 (v3.0.0)"
+    title: str = "BA-Agent Studio — 综合性商业分析智能体桌面版 (v3.2.0)"
     host: str = "127.0.0.1"
     port: int = 0
     width: int = 1440
@@ -62,7 +62,7 @@ class DesktopAppConfig:
     min_width: int = 1100
     min_height: int = 720
     workspace_dir: Path = Path("D:/dev/ba_agent_workspace")
-    api_version: str = "3.0.0"
+    api_version: str = "3.2.0"
     open_devtools: bool = False
     prefer_gui: str = "edgechromium"
     startup_timeout_s: float = 15.0

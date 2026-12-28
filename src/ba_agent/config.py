@@ -25,6 +25,9 @@ class AgentSettings(BaseSettings):
     gemini_coder_model: str = Field(default="gemini-4-argon", alias="GEMINI_CODER_MODEL")
     gemini_fast_model: str = Field(default="gemini-4-hydrogen", alias="GEMINI_FAST_MODEL")
     gemini_decision_model: str = Field(default="gemini-decision-1", alias="GEMINI_DECISION_MODEL")
+    gemini_vision_model: str = Field(default="gemini-4-carbon", alias="GEMINI_VISION_MODEL")
+    gemini_transcribe_model: str = Field(default="gemini-transcribe-1", alias="GEMINI_TRANSCRIBE_MODEL")
+    gemini_tts_model: str = Field(default="gemini-3.8-flash-tts", alias="GEMINI_TTS_MODEL")
 
     # D-Drive Sandbox & Execution Guardrails
     sandbox_work_dir: Path = Field(

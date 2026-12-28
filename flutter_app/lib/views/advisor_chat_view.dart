@@ -45,15 +45,76 @@ class AdvisorChatView extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                key: const Key('btn_vision_ocr_demo'),
+                onPressed: controller.isRunningMultimodal ? null : controller.runVisionOcrDemo,
+                icon: const Icon(Icons.document_scanner_outlined, size: 18),
+                label: const Text('财报截图识读 (Vision OCR)'),
+              ),
+              FilledButton.tonalIcon(
+                key: const Key('btn_voice_briefing'),
+                onPressed: controller.isRunningMultimodal
+                    ? null
+                    : controller.generateExecutiveVoiceBriefing,
+                icon: const Icon(Icons.record_voice_over, size: 18),
+                label: const Text('生成高管语音简报 (TTS WAV)'),
+              ),
+            ],
+          ),
+          if (controller.lastVisionResult != null || controller.lastVoiceBriefing != null) ...[
+            const SizedBox(height: 6),
+          ],
           Expanded(
-            child: controller.streamFrames.isEmpty
+            child: (controller.streamFrames.isEmpty &&
+                    controller.lastVisionResult == null &&
+                    controller.lastVoiceBriefing == null)
                 ? const Center(
-                    child: Text('点击“发送分析”或从驾驶舱选择行业演示，实时查看思考规划、语法高亮代码与 Critic 审计签章。'),
+                    child: Text('点击“发送分析”或使用财报截图识读/语音简报，实时查看思考规划、语法高亮代码与 Critic 审计签章。'),
                   )
-                : ListView.builder(
-                    itemCount: controller.streamFrames.length,
-                    itemBuilder: (ctx, i) => _buildRichFrameCard(controller.streamFrames[i]),
+                : ListView(
+                    key: const Key('advisor_stream_list'),
+                    children: [
+                      if (controller.lastVisionResult != null)
+                        Card(
+                          child: ListTile(
+                            dense: true,
+                            leading: const Icon(Icons.table_view, color: ExecutiveTheme.sky),
+                            title: Text(
+                              'Vision OCR (${controller.lastVisionResult!.engineMode}) · ${controller.lastVisionResult!.rowCount}行复算通过',
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                            ),
+                            subtitle: Text(
+                              controller.lastVisionResult!.summaryMarkdown,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                          ),
+                        ),
+                      if (controller.lastVoiceBriefing != null)
+                        Card(
+                          child: ListTile(
+                            dense: true,
+                            leading: const Icon(Icons.graphic_eq, color: ExecutiveTheme.emerald),
+                            title: Text(
+                              '高管音频简报 (${controller.lastVoiceBriefing!.durationSeconds}s WAV · ${controller.lastVoiceBriefing!.modelUsed})',
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                            ),
+                            subtitle: Text(
+                              controller.lastVoiceBriefing!.scriptText,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                          ),
+                        ),
+                      ...controller.streamFrames.map(_buildRichFrameCard),
+                    ],
                   ),
           ),
         ],

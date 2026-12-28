@@ -45,14 +45,14 @@
 
 ```powershell
 # 方式一：将单文件取出在任意目录直接运行（源码 + 提示词合一即拷即跑）
-D:\dev\venvs\business-analysis-agent\Scripts\python.exe iterations\v3.0.0\source_and_prompts_v3.0.0.py
+D:\dev\venvs\business-analysis-agent\Scripts\python.exe iterations\v3.2.0\source_and_prompts_v3.2.0.py
 
 # 方式二：双击启动【形态 A】Windows 独立原生桌面窗口 App（PyWebView + 内嵌 FastAPI）
 .\启动商业分析智能体_桌面版.bat
 
 # 方式三：一键打包【形态 B】Android Release APK 与 Flutter Web 发布包（D 盘工具链）
-powershell -ExecutionPolicy Bypass -File scripts\build_release_apps.ps1 -Version 3.0.0
+powershell -ExecutionPolicy Bypass -File scripts\build_release_apps.ps1 -Version 3.2.0
 
 # 方式四：运行完整迭代工作流流水线（Ruff + Pytest + Flutter校验 + 双文件生成 + 隔离直跑验证）
-powershell -ExecutionPolicy Bypass -File workflows\run_iteration_pipeline.ps1 -Version v3.0.0
+powershell -ExecutionPolicy Bypass -File workflows\run_iteration_pipeline.ps1 -Version v3.2.0
 ```

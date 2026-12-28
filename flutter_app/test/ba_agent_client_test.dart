@@ -106,7 +106,7 @@ data: {"event":"done","seq":3,"timestamp":"2026-12-28T04:00:02Z","data":{"chart_
   });
 
   testWidgets(
-    'Morphology B v3.0.0 renders Cockpit, Advisor Code Card, PII Wizard & Sync Delivery Center',
+    'Morphology B v3.2.0 renders Cockpit, Advisor Multimodal+Voice, PII Wizard & Sync Center',
     (tester) async {
       final controller = WorkbenchController();
       await tester.pumpWidget(
@@ -137,11 +137,27 @@ data: {"event":"done","seq":3,"timestamp":"2026-12-28T04:00:02Z","data":{"chart_
       await tester.pumpAndSettle();
       expect(find.textContaining('散点图'), findsWidgets);
 
-      // View 2: Streaming AI Advisor (code folding card + AUDIT_PASSED badge)
+      // View 2: Streaming AI Advisor (code folding card + AUDIT_PASSED badge + v3.2.0 Vision & Voice)
       await tester.tap(find.text('AI 顾问'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn_vision_ocr_demo')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Vision OCR'), findsWidgets);
+
+      await tester.tap(find.byKey(const Key('btn_voice_briefing')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('高管音频简报'), findsWidgets);
+
       await tester.tap(find.byKey(const Key('btn_run_stream')));
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.textContaining('AUDIT_PASSED'),
+        150,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('advisor_stream_list')),
+          matching: find.byType(Scrollable),
+        ).first,
+      );
       expect(find.textContaining('AUDIT_PASSED'), findsWidgets);
       expect(find.textContaining('透明执行代码'), findsOneWidget);
 

@@ -5,7 +5,7 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "3.0.0"
+version: "3.2.0"
 updated_at: "2026-12-28"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
@@ -41,6 +41,13 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "multimodal_vision_and_voice_bi"
+      name: "【多模态视觉与语音 BI】Gemini 4 财报/图表截图 OCR 沙箱复算、语音 BI 提问校准与高管 WAV 音频简报播报 (v3.2.0)"
+      core_operators:
+        - "extract_table_from_filing_image"
+        - "transcribe_voice_bi_query"
+        - "synthesize_executive_voice_briefing"
+        - "generate_synthetic_filing_chart_image"
     - id: "cross_device_sync_and_native_apk"
       name: "★【第三代里程碑】形态 A + 形态 B 双端会话互通、双向高管看板、四格式 SHA-256 交付中心与 Android Release APK 原生打包 (v3.0.0)"
       core_operators:

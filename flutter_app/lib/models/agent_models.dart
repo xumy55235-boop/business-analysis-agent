@@ -27,7 +27,7 @@ class ServerHealthInfo {
     final models = (json['gemini_models'] as Map<String, dynamic>?) ?? const {};
     return ServerHealthInfo(
       status: (json['status'] ?? 'unknown').toString(),
-      version: (json['version'] ?? '3.0.0').toString(),
+      version: (json['version'] ?? '3.2.0').toString(),
       zeroPiiRedline: json['zero_pii_redline'] == true,
       supportedChartTypes: ((json['supported_chart_types'] as List<dynamic>?) ??
               const [])
@@ -286,6 +286,82 @@ class ExportDownloadResult {
   final bool checksumVerified;
 }
 
+class VisionExtractSummary {
+  const VisionExtractSummary({
+    required this.datasetId,
+    required this.engineMode,
+    required this.modelUsed,
+    required this.rowCount,
+    required this.verifiedMetrics,
+    required this.summaryMarkdown,
+    required this.zeroPiiPassed,
+  });
+
+  final String datasetId;
+  final String engineMode;
+  final String modelUsed;
+  final int rowCount;
+  final Map<String, dynamic> verifiedMetrics;
+  final String summaryMarkdown;
+  final bool zeroPiiPassed;
+
+  factory VisionExtractSummary.fromJson(Map<String, dynamic> json) {
+    final rows = (json['rows'] as List<dynamic>?) ?? const [];
+    return VisionExtractSummary(
+      datasetId: (json['dataset_id'] ?? 'vision_table').toString(),
+      engineMode: (json['engine_mode'] ?? 'offline_png_structured_ocr').toString(),
+      modelUsed: (json['model_used'] ?? 'gemini-4-carbon').toString(),
+      rowCount: rows.length,
+      verifiedMetrics: Map<String, dynamic>.from(
+        (json['sandbox_verified_metrics'] as Map<dynamic, dynamic>?) ?? const {},
+      ),
+      summaryMarkdown: (json['summary_markdown'] ?? '').toString(),
+      zeroPiiPassed: json['zero_pii_passed'] == true,
+    );
+  }
+}
+
+class VoiceBriefingSummary {
+  const VoiceBriefingSummary({
+    required this.exportId,
+    required this.filename,
+    required this.downloadUrl,
+    required this.durationSeconds,
+    required this.sizeBytes,
+    required this.sha256,
+    required this.engineMode,
+    required this.modelUsed,
+    required this.scriptText,
+    required this.zeroPiiPassed,
+  });
+
+  final String exportId;
+  final String filename;
+  final String downloadUrl;
+  final double durationSeconds;
+  final int sizeBytes;
+  final String sha256;
+  final String engineMode;
+  final String modelUsed;
+  final String scriptText;
+  final bool zeroPiiPassed;
+
+  factory VoiceBriefingSummary.fromJson(Map<String, dynamic> json) {
+    return VoiceBriefingSummary(
+      exportId: (json['export_id'] ?? '').toString(),
+      filename: (json['filename'] ?? 'executive_briefing.wav').toString(),
+      downloadUrl: (json['download_url'] ?? '').toString(),
+      durationSeconds: (json['duration_seconds'] as num?)?.toDouble() ?? 0.0,
+      sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+      sha256: (json['sha256'] ?? '').toString(),
+      engineMode: (json['engine_mode'] ?? 'offline_studio_wav_fallback').toString(),
+      modelUsed: (json['model_used'] ?? 'gemini-3.8-flash-tts').toString(),
+      scriptText: (json['script_text'] ?? '').toString(),
+      zeroPiiPassed: json['zero_pii_passed'] == true,
+    );
+  }
+}
+
 class StreamFrame {
   const StreamFrame({
     required this.event,
@@ -315,7 +391,7 @@ class StreamFrame {
 class OfflineDemoFixtures {
   static const ServerHealthInfo health = ServerHealthInfo(
     status: 'offline_demo',
-    version: '3.0.0',
+    version: '3.2.0',
     zeroPiiRedline: true,
     supportedChartTypes: [
       'waterfall_attribution',
@@ -425,7 +501,7 @@ class OfflineDemoFixtures {
             'H1: 联合 3-Sigma 与 Isolation Forest 定位跨指标利润倒挂门店',
             'H2: 评估门店健康度评分并生成四象限竞争力洞察',
           ],
-          'version': '3.0.0',
+          'version': '3.2.0',
         },
       ),
       StreamFrame(

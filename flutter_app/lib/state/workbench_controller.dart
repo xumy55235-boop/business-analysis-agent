@@ -31,6 +31,9 @@ class WorkbenchController extends ChangeNotifier {
   bool isStreaming = false;
   bool isSyncing = false;
   bool isExporting = false;
+  bool isRunningMultimodal = false;
+  VisionExtractSummary? lastVisionResult;
+  VoiceBriefingSummary? lastVoiceBriefing;
   String? statusNotice;
 
   void toggleTheme() {
@@ -304,5 +307,92 @@ class WorkbenchController extends ChangeNotifier {
     }
     isStreaming = false;
     notifyListeners();
+  }
+
+  /// Trigger Gemini 4 Vision Multimodal financial filing OCR + Python sandbox cross-verification.
+  Future<void> runVisionOcrDemo() async {
+    isRunningMultimodal = true;
+    notifyListeners();
+    try {
+      if (connectionMode == ConnectionMode.live &&
+          serverUrl != null &&
+          activeSessionId != null) {
+        final client = BaAgentApiClient(
+          baseUrl: serverUrl!,
+          timeout: const Duration(seconds: 60),
+        );
+        lastVisionResult = await client.extractFilingScreenshot(
+          sessionId: activeSessionId!,
+          useDemoScreenshot: true,
+        );
+        statusNotice =
+            '多模态财报识图完成 (${lastVisionResult!.engineMode}) · 已核验 ${lastVisionResult!.rowCount} 行数据';
+        await refreshActiveSessionSync();
+      } else {
+        lastVisionResult = const VisionExtractSummary(
+          datasetId: 'synth_filing_screenshot_v32',
+          engineMode: 'offline_png_structured_ocr',
+          modelUsed: 'gemini-4-carbon',
+          rowCount: 5,
+          verifiedMetrics: {
+            'total_revenue_mn': 41598.0,
+            'avg_gross_margin_pct': 62.07,
+            'yoy_revenue_growth_pct': 34.0,
+            'accounting_closed': true,
+          },
+          summaryMarkdown:
+              '【离线视觉识表演示】提取 5 季度合成财报截图：总营收 41,598.0M，毛利率 62.07%，YoY +34.0%，沙箱勾稽闭环 PASSED。',
+          zeroPiiPassed: true,
+        );
+        statusNotice = '离线多模态视觉识表演示完成（Zero-PII PASSED）';
+      }
+    } catch (e) {
+      statusNotice = '财报截图识读失败：$e';
+    } finally {
+      isRunningMultimodal = false;
+      notifyListeners();
+    }
+  }
+
+  /// Synthesize an executive voice briefing WAV script & audio deliverable.
+  Future<void> generateExecutiveVoiceBriefing() async {
+    isRunningMultimodal = true;
+    notifyListeners();
+    try {
+      if (connectionMode == ConnectionMode.live &&
+          serverUrl != null &&
+          activeSessionId != null) {
+        final client = BaAgentApiClient(
+          baseUrl: serverUrl!,
+          timeout: const Duration(seconds: 60),
+        );
+        lastVoiceBriefing = await client.generateVoiceBriefing(
+          sessionId: activeSessionId!,
+        );
+        statusNotice =
+            '高管语音简报 WAV 已合成 (${lastVoiceBriefing!.durationSeconds}s · ${lastVoiceBriefing!.engineMode})';
+        await refreshActiveSessionSync();
+      } else {
+        lastVoiceBriefing = const VoiceBriefingSummary(
+          exportId: 'offline_wav',
+          filename: 'executive_briefing_v3.2.0.wav',
+          downloadUrl: '/api/v1/exports/offline_wav/download',
+          durationSeconds: 2.1,
+          sizeBytes: 100844,
+          sha256: 'offline_voice_briefing_preview',
+          engineMode: 'offline_studio_wav_fallback',
+          modelUsed: 'gemini-3.8-flash-tts',
+          scriptText:
+              '高管商业语音简报：180店双引擎异常雷达健康分 93.67，锁定 6 家 CRITICAL 倒挂门店，What-If 组合策略可增厚净利 37.3 万元，Zero-PII 审计通过。',
+          zeroPiiPassed: true,
+        );
+        statusNotice = '离线高管语音简报脚本已生成（连接 FastAPI 可播放真机 WAV）';
+      }
+    } catch (e) {
+      statusNotice = '语音简报合成失败：$e';
+    } finally {
+      isRunningMultimodal = false;
+      notifyListeners();
+    }
   }
 }

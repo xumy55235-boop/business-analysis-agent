@@ -14,6 +14,7 @@ Capabilities:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -60,6 +61,12 @@ from ba_agent.export.deliverables import (
     export_all_four_deliverables,
 )
 from ba_agent.intel.market_rag import generate_market_intel_benchmarks
+from ba_agent.multimodal.vision_voice import (
+    extract_table_from_filing_image,
+    generate_synthetic_filing_chart_image,
+    synthesize_executive_voice_briefing,
+    transcribe_voice_bi_query,
+)
 from ba_agent.prompts.loader import PromptRegistry
 from ba_agent.semantic.metric_layer import SemanticMetricLayer
 from ba_agent.server.session_store import WorkspaceSessionStore
@@ -118,6 +125,14 @@ class ExportRequestPayload(BaseModel):
 
 class PinChartsPayload(BaseModel):
     pinned_charts: list[dict[str, Any]]
+
+
+class VoiceBriefingRequestPayload(BaseModel):
+    title: str | None = None
+    custom_script: str | None = None
+    voice: str = "Kore"
+    style: str = "calm, authoritative, executive briefing tone"
+    allow_online: bool = False
 
 
 DEMO_CATALOG: list[dict[str, str]] = [
@@ -423,7 +438,7 @@ def _api_detect_lan_ipv4_addresses() -> list[str]:
 def create_app(
     workspace_dir: str | Path | None = None,
     *,
-    api_version: str = "3.0.0",
+    api_version: str = "3.2.0",
 ) -> FastAPI:
     """Create the FastAPI async streaming application shared by Morphology A & B."""
     ws_path = Path(workspace_dir) if workspace_dir else Path("./.ba_agent_workspace")
@@ -468,6 +483,9 @@ def create_app(
             "planner_model": settings.gemini_planner_model,
             "coder_model": settings.gemini_coder_model,
             "fast_model": settings.gemini_fast_model,
+            "vision_model": settings.gemini_vision_model,
+            "transcribe_model": settings.gemini_transcribe_model,
+            "tts_model": settings.gemini_tts_model,
             "gemini_api_key_configured": bool(settings.gemini_api_key),
             "tavily_api_key_configured": bool(settings.tavily_api_key),
         }
@@ -478,6 +496,8 @@ def create_app(
             "status": "ok",
             "version": api_version,
             "zero_pii_redline": True,
+            "multimodal_vision_ready": True,
+            "voice_bi_ready": True,
             "supported_chart_types": list(SUPPORTED_CHART_TYPES),
             "semantic_metric_count": len(semantic_layer.list_metrics()),
             "demo_count": len(DEMO_CATALOG),
@@ -485,6 +505,9 @@ def create_app(
                 "planner": settings.gemini_planner_model,
                 "coder": settings.gemini_coder_model,
                 "fast": settings.gemini_fast_model,
+                "vision": settings.gemini_vision_model,
+                "transcribe": settings.gemini_transcribe_model,
+                "tts": settings.gemini_tts_model,
             },
         }
 
@@ -957,6 +980,205 @@ def create_app(
         ]
         return {"session_id": session_id, "count": len(items), "exports": items}
 
+    @app.post("/api/v1/sessions/{session_id}/vision/extract")
+    async def vision_extract_filing(
+        session_id: str,
+        file: Annotated[UploadFile | None, File()] = None,
+        use_demo_screenshot: Annotated[bool, Form()] = False,
+        prompt_hint: Annotated[str, Form()] = "提取图片中的财报或图表结构化数据表并进行财务沙箱复算。",
+        save_to_session: Annotated[bool, Form()] = True,
+        allow_online: Annotated[bool, Form()] = False,
+    ) -> Any:
+        try:
+            store.get_session(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        if file is not None and not use_demo_screenshot:
+            raw_img = await file.read()
+            ds_id = _api_sanitize_table_name(file.filename or "vision_filing.png")
+        else:
+            raw_img, _, _ = generate_synthetic_filing_chart_image()
+            ds_id = "synth_filing_screenshot_v32"
+
+        try:
+            v_res = extract_table_from_filing_image(
+                raw_img,
+                dataset_id=ds_id,
+                prompt_hint=prompt_hint,
+                allow_online=allow_online,
+                settings=settings,
+            )
+        except PIIComplianceError as exc:
+            return JSONResponse(
+                status_code=422,
+                content={"error_code": "PII_DETECTED", "message": str(exc)},
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        saved_table: dict[str, Any] | None = None
+        if save_to_session:
+            saved_table = store.save_session_table(
+                session_id,
+                table_name=ds_id,
+                df=v_res.extracted_df,
+                provenance=v_res.provenance,
+                pii_redacted=False,
+            )
+            store.append_message(
+                session_id,
+                role="assistant",
+                content=v_res.summary_markdown,
+                metrics=v_res.sandbox_verified_metrics,
+                audit_verdict="AUDIT_PASSED",
+            )
+
+        return {
+            "session_id": session_id,
+            "dataset_id": v_res.dataset_id,
+            "engine_mode": v_res.engine_mode,
+            "model_used": v_res.model_used,
+            "image_format": v_res.image_format,
+            "image_width": v_res.image_width,
+            "image_height": v_res.image_height,
+            "image_sha256": v_res.image_sha256,
+            "chart_or_table_type": v_res.chart_or_table_type,
+            "columns": [str(c) for c in v_res.extracted_df.columns],
+            "rows": v_res.extracted_df.to_dict(orient="records"),
+            "sandbox_verified_metrics": v_res.sandbox_verified_metrics,
+            "sandbox_stdout": v_res.sandbox_stdout,
+            "zero_pii_passed": v_res.zero_pii_passed,
+            "summary_markdown": v_res.summary_markdown,
+            "saved_table": saved_table,
+        }
+
+    @app.post("/api/v1/sessions/{session_id}/voice/query")
+    async def voice_bi_query(
+        session_id: str,
+        file: Annotated[UploadFile | None, File()] = None,
+        transcript_hint: Annotated[str, Form()] = "",
+        run_analysis: Annotated[bool, Form()] = True,
+        allow_online: Annotated[bool, Form()] = False,
+    ) -> Any:
+        try:
+            store.get_session(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        audio_bytes = await file.read() if file is not None else None
+        mime = (file.content_type if file and file.content_type else "audio/wav")
+        try:
+            t_res = transcribe_voice_bi_query(
+                audio_bytes,
+                mime_type=mime,
+                transcript_hint=transcript_hint,
+                allow_online=allow_online,
+                settings=settings,
+            )
+        except PIIComplianceError as exc:
+            return JSONResponse(
+                status_code=422,
+                content={"error_code": "PII_DETECTED", "message": str(exc)},
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        analysis_summary: dict[str, Any] | None = None
+        if run_analysis:
+            frames = list(
+                _api_run_analysis_frames(
+                    store,
+                    agent,
+                    session_id,
+                    question=t_res.normalized_bi_question,
+                )
+            )
+            rep_frame = next((f for f in frames if f["event"] == "report"), None)
+            done_frame = next((f for f in frames if f["event"] == "done"), None)
+            analysis_summary = {
+                "audit_verdict": done_frame["data"].get("audit_verdict", "AUDIT_PASSED") if done_frame else "AUDIT_PASSED",
+                "chart_count": done_frame["data"].get("chart_count", 0) if done_frame else 0,
+                "computed_metrics": rep_frame["data"].get("computed_metrics", {}) if rep_frame else {},
+                "report_markdown": rep_frame["data"].get("markdown", "") if rep_frame else "",
+            }
+
+        return {
+            "session_id": session_id,
+            "transcript": t_res.transcript,
+            "normalized_bi_question": t_res.normalized_bi_question,
+            "detected_language": t_res.detected_language,
+            "duration_seconds": t_res.duration_seconds,
+            "sample_rate_hz": t_res.sample_rate_hz,
+            "audio_sha256": t_res.audio_sha256,
+            "engine_mode": t_res.engine_mode,
+            "model_used": t_res.model_used,
+            "zero_pii_passed": t_res.zero_pii_passed,
+            "analysis_summary": analysis_summary,
+        }
+
+    @app.post("/api/v1/sessions/{session_id}/voice/briefing")
+    def create_voice_executive_briefing(
+        session_id: str,
+        payload: VoiceBriefingRequestPayload,
+    ) -> Any:
+        try:
+            sess = store.get_session(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        assistant_msgs = [m for m in sess["messages"] if m["role"] == "assistant"]
+        latest_msg = assistant_msgs[-1] if assistant_msgs else None
+        metrics = latest_msg["metrics"] if latest_msg and latest_msg["metrics"] else {"tables_loaded": len(sess["tables"])}
+        summary_text = latest_msg["content"] if latest_msg else ""
+        verdict = latest_msg["audit_verdict"] if latest_msg and latest_msg["audit_verdict"] else "AUDIT_PASSED"
+
+        try:
+            art = synthesize_executive_voice_briefing(
+                title=payload.title or sess["title"],
+                metrics=metrics,
+                summary_text=summary_text,
+                custom_script=payload.custom_script,
+                audit_verdict=verdict,
+                voice=payload.voice,
+                style=payload.style,
+                allow_online=payload.allow_online,
+                settings=settings,
+            )
+        except PIIComplianceError as exc:
+            return JSONResponse(
+                status_code=422,
+                content={"error_code": "PII_DETECTED", "message": str(exc)},
+            )
+
+        out_dir = store.exports_dir / f"{session_id}_voice_{int(time.time())}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        wav_path = out_dir / f"{session_id}_executive_briefing.wav"
+        wav_path.write_bytes(art.wav_bytes)
+        reg = store.register_export(
+            session_id,
+            format_name="wav",
+            file_path=wav_path,
+            size_bytes=art.size_bytes,
+            sha256=art.sha256[:16],
+        )
+        return {
+            "session_id": session_id,
+            "export_id": reg["export_id"],
+            "filename": reg["filename"],
+            "download_url": f"/api/v1/exports/{reg['export_id']}/download",
+            "size_bytes": art.size_bytes,
+            "sha256": art.sha256,
+            "duration_seconds": art.duration_seconds,
+            "sample_rate_hz": art.sample_rate_hz,
+            "voice_name": art.voice_name,
+            "engine_mode": art.engine_mode,
+            "model_used": art.model_used,
+            "zero_pii_passed": art.zero_pii_passed,
+            "script_text": art.script_text,
+            "audio_base64": base64.b64encode(art.wav_bytes).decode("ascii"),
+        }
+
     @app.get("/api/v1/exports/{export_id}/download")
     def download_export(export_id: str) -> FileResponse:
         try:
@@ -971,6 +1193,7 @@ def create_app(
             "pdf": "application/pdf",
             "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             "excel": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "wav": "audio/wav",
         }
         return FileResponse(
             path=str(fp),

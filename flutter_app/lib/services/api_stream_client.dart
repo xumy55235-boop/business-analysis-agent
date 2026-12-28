@@ -316,6 +316,75 @@ class BaAgentApiClient {
     }
   }
 
+  /// Extract a structured financial table from a filing/chart screenshot via Gemini 4 Vision OCR.
+  Future<VisionExtractSummary> extractFilingScreenshot({
+    required String sessionId,
+    List<int>? imageBytes,
+    String filename = 'filing_screenshot.png',
+    bool useDemoScreenshot = true,
+    bool saveToSession = true,
+  }) async {
+    final httpClient = HttpClient()..connectionTimeout = timeout;
+    final boundary = '----BaAgentVisionBoundary${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      final uri = Uri.parse('$baseUrl/api/v1/sessions/$sessionId/vision/extract');
+      final req = await httpClient.postUrl(uri).timeout(timeout);
+      req.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'multipart/form-data; boundary=$boundary',
+      );
+      final bodyBytes = <int>[];
+      void writeField(String name, String value) {
+        bodyBytes.addAll(
+          utf8.encode(
+            '--$boundary\r\n'
+            'Content-Disposition: form-data; name="$name"\r\n\r\n'
+            '$value\r\n',
+          ),
+        );
+      }
+
+      writeField('use_demo_screenshot', (useDemoScreenshot || imageBytes == null) ? 'true' : 'false');
+      writeField('save_to_session', saveToSession ? 'true' : 'false');
+      if (imageBytes != null && !useDemoScreenshot) {
+        bodyBytes.addAll(
+          utf8.encode(
+            '--$boundary\r\n'
+            'Content-Disposition: form-data; name="file"; filename="$filename"\r\n'
+            'Content-Type: image/png\r\n\r\n',
+          ),
+        );
+        bodyBytes.addAll(imageBytes);
+        bodyBytes.addAll(utf8.encode('\r\n'));
+      }
+      bodyBytes.addAll(utf8.encode('--$boundary--\r\n'));
+      req.add(bodyBytes);
+      final resp = await req.close().timeout(const Duration(seconds: 60));
+      final body = await resp.transform(utf8.decoder).join().timeout(timeout);
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw HttpException('Vision extract failed (${resp.statusCode}): $body');
+      }
+      return VisionExtractSummary.fromJson(jsonDecode(body) as Map<String, dynamic>);
+    } finally {
+      httpClient.close(force: true);
+    }
+  }
+
+  /// Synthesize an executive WAV voice briefing on the FastAPI backend (Gemini 3.8 TTS / offline studio WAV).
+  Future<VoiceBriefingSummary> generateVoiceBriefing({
+    required String sessionId,
+    String? title,
+    String? customScript,
+    String voice = 'Kore',
+  }) async {
+    final data = await _postJson('/api/v1/sessions/$sessionId/voice/briefing', {
+      'title': ?title,
+      'custom_script': ?customScript,
+      'voice': voice,
+    });
+    return VoiceBriefingSummary.fromJson(data);
+  }
+
   /// Consume real-time Server-Sent Events (`text/event-stream`) from FastAPI.
   Stream<StreamFrame> streamAnalysis({
     required String sessionId,

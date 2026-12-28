@@ -60,6 +60,7 @@ MODULE_ORDER = [
     "src/ba_agent/viz/plotly_engine.py",
     "src/ba_agent/analytics/anomaly_radar.py",
     "src/ba_agent/export/deliverables.py",
+    "src/ba_agent/multimodal/vision_voice.py",
     "src/ba_agent/llm/gemini_client.py",
     "src/ba_agent/agents/code_act_pipeline.py",
     "src/ba_agent/graphs/langgraph_orchestrator.py",
@@ -136,6 +137,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "",
         "import argparse",
         "import ast",
+        "import base64",
         "import contextlib",
         "import hashlib",
         "import html as html_lib",
@@ -150,12 +152,14 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "import shutil",
         "import socket",
         "import sqlite3",
+        "import struct",
         "import tempfile",
         "import threading",
         "import time",
         "import traceback",
         "import uuid",
         "import warnings",
+        "import wave",
         "import webbrowser",
         "from collections import Counter",
         "from collections.abc import Callable, Iterator",
@@ -182,6 +186,7 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         "from openpyxl import Workbook",
         "from openpyxl.styles import Alignment, Border, Font, PatternFill, Side",
         "from openpyxl.utils import get_column_letter",
+        "from PIL import Image, ImageDraw, PngImagePlugin",
         "from pptx import Presentation",
         "from pptx.dml.color import RGBColor as PptxRGBColor",
         "from pptx.util import Inches",
@@ -227,9 +232,9 @@ def build_source_and_prompts_py(version: str) -> tuple[str, list[tuple[str, str]
         filtered_lines: list[str] = []
         for line in body.splitlines():
             if re.match(
-                r"^(?:import\s+(?:argparse|ast|contextlib|hashlib|importlib\.metadata|io|json|math|operator|os|platform|re|shutil|socket|sqlite3|tempfile|threading|time|traceback|uuid|warnings|webbrowser|docx|duckdb|httpx|shap|uvicorn|yaml)"
+                r"^(?:import\s+(?:argparse|ast|base64|contextlib|hashlib|importlib\.metadata|io|json|math|operator|os|platform|re|shutil|socket|sqlite3|struct|tempfile|threading|time|traceback|uuid|warnings|wave|webbrowser|docx|duckdb|httpx|shap|uvicorn|yaml)"
                 r"|import\s+html\s+as\s+html_lib|import\s+lightgbm\s+as\s+lgb|import\s+numpy\s+as\s+np|import\s+pandas\s+as\s+pd|import\s+plotly\.graph_objects\s+as\s+go|import\s+statsmodels\.api\s+as\s+sm"
-                r"|from\s+(?:__future__|collections|collections\.abc|dataclasses|datetime|fastapi|pathlib|typing|openpyxl|pptx|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels|langgraph)\b)",
+                r"|from\s+(?:__future__|collections|collections\.abc|dataclasses|datetime|fastapi|pathlib|typing|openpyxl|PIL|pptx|pydantic|pydantic_settings|google|scipy|sklearn|statsmodels|langgraph)\b)",
                 line.strip(),
             ):
                 continue
@@ -578,6 +583,19 @@ def main() -> None:
     print(
         "[v2.8.0 Morphology B Views] Executive Cockpit (5-Industry KPI + Traffic-Light Alerts + Gesture Charts) | "
         "Syntax-Highlighted Code Advisor | Local FIPS 180-4 SHA-256 PII Import Wizard"
+    )
+    _mm_png, _, _ = generate_synthetic_filing_chart_image()
+    _mm_vis = extract_table_from_filing_image(_mm_png, dataset_id="standalone_vision_demo")
+    _mm_wav_q = generate_synthetic_voice_query_wav("请分析毛鸡MV与净罗阿斯")
+    _mm_tr = transcribe_voice_bi_query(_mm_wav_q, mime_type="audio/wav")
+    _mm_br = synthesize_executive_voice_briefing(
+        title="独立运行多模态与语音简报验证",
+        metrics=_mm_vis.sandbox_verified_metrics,
+    )
+    print(
+        f"[v3.2.0 Vision & Voice BI ] VisionRows={{len(_mm_vis.extracted_df)}}, "
+        f"YoY={{_mm_vis.sandbox_verified_metrics.get('yoy_revenue_growth_pct')}}%, "
+        f"VoiceNorm={{_mm_tr.normalized_bi_question}}, BriefingWAV={{_mm_br.size_bytes:,}}B ({{_mm_br.duration_seconds}}s)"
     )
     print("=" * 84)
 
@@ -1086,6 +1104,24 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v3.0.0 Android Release APK原生编译包与双端发布清单元数据核验",
                 "验证AndroidManifest网络权限、构建脚本、build_manifest_v3.0.0.json及APK压缩包SHA-256与libflutter.so完整性",
                 lambda: _verify_tc78(mod),
+            ),
+            (
+                "TC-MM-079",
+                "v3.2.0 Gemini 4 多模态财报/图表截图识读、沙箱复算与Zero-PII视觉拦截",
+                "生成5季度财报柱状图PNG，结构化提取DataFrame并送入Python沙箱复算YoY+34.0%，明文手机号截图强制阻断",
+                lambda: _verify_tc79(mod),
+            ),
+            (
+                "TC-MM-080",
+                "v3.2.0 语音BI提问术语校准与高管音频简报WAV合成(Gemini 3.8 TTS契约)",
+                "验证WAV语音转写与毛GMV/ROAS/What-If/WACC术语校准，合成可播放24kHz 16-bit PCM RIFF WAV高管简报",
+                lambda: _verify_tc80(mod),
+            ),
+            (
+                "TC-MM-081",
+                "v3.2.0 FastAPI视觉与语音REST端点、双端控件与Dart跨运行时端到端验收",
+                "验证/vision/extract、/voice/query、/voice/briefing(audio/wav)及Dart真实上传PNG+下载WAV逐字节验真",
+                lambda: _verify_tc81(mod),
             ),
         ]
 
@@ -2505,6 +2541,55 @@ def _verify_tc78(mod: Any) -> str:
     return f"Android Release APK实测编译通过({size_mb:.2f}MB, SHA256={manifest['android_apk']['sha256'][:12]}...)，双端打包清单齐全"
 
 
+def _verify_tc79(mod: Any) -> str:
+    png_bytes, _, prov = mod.generate_synthetic_filing_chart_image()
+    assert prov.pii_scan_passed
+    res = mod.extract_table_from_filing_image(png_bytes, dataset_id="SYNTH_FILING_SCREENSHOT_V32")
+    m = res.sandbox_verified_metrics
+    assert res.zero_pii_passed and m["accounting_closed"] and m["yoy_revenue_growth_pct"] == 34.0
+    pii_png, _, _ = mod.generate_synthetic_filing_chart_image(include_pii_leak=True)
+    try:
+        mod.extract_table_from_filing_image(pii_png, dataset_id="dirty_png")
+        raise AssertionError("Must block PII screenshot")
+    except mod.PIIComplianceError:
+        pass
+    return f"财报截图提取5行并经沙箱复算闭合(总营收={m['total_revenue_mn']}M, YoY=+34.0%)，含隐私截图已拦截"
+
+
+def _verify_tc80(mod: Any) -> str:
+    import io
+    import wave
+
+    wav_q = mod.generate_synthetic_voice_query_wav("请分析毛鸡MV与净罗阿斯并做沃特伊夫测算")
+    tr = mod.transcribe_voice_bi_query(wav_q, mime_type="audio/wav")
+    assert "毛GMV" in tr.normalized_bi_question and "净实收ROAS" in tr.normalized_bi_question and "What-If" in tr.normalized_bi_question
+    br = mod.synthesize_executive_voice_briefing(title="高管测试简报", metrics={"health": 93.67})
+    with wave.open(io.BytesIO(br.wav_bytes), "rb") as wf:
+        assert wf.getnchannels() == 1 and wf.getframerate() == 24000 and wf.getnframes() > 24000
+    return f"语音BI术语校准通过，合成24kHz PCM WAV简报({br.size_bytes:,}B, {br.duration_seconds}s)"
+
+
+def _verify_tc81(mod: Any) -> str:
+    import os
+
+    fl_dir = PROJECT_ROOT / "flutter_app"
+    env = os.environ.copy()
+    env["PUB_CACHE"] = r"D:\dev\flutter\.pub-cache"
+    clean_png, _, _ = mod.generate_synthetic_filing_chart_image()
+    with tempfile.TemporaryDirectory(prefix="ba_tc81_") as tmp:
+        png_path = Path(tmp) / "filing.png"
+        png_path.write_bytes(clean_png)
+        dl_dir = Path(tmp) / "dl"
+        cfg = mod.DesktopAppConfig(port=0, workspace_dir=Path(tmp) / "ws", api_version="3.2.0")
+        with mod.EmbeddedFastAPIServer(cfg) as srv:
+            proc = subprocess.run(
+                ["cmd", "/c", r"D:\dev\flutter\bin\dart.bat", "run", "bin/multimodal_voice_probe.dart", srv.base_url, str(png_path), str(dl_dir)],
+                cwd=fl_dir, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, check=False,
+            )
+            assert proc.returncode == 0 and "[DART_MULTIMODAL_OK]" in proc.stdout and "riff_wave=true sha256_ok=true" in proc.stdout
+    return "FastAPI视觉/语音三端点与Dart跨运行时上传PNG+下载WAV逐字节SHA-256验真闭环通过"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -2693,6 +2778,7 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     from ba_agent.eda.data_hygiene import generate_dirty_omniretail_benchmark
     from ba_agent.graphs.langgraph_orchestrator import generate_multitable_retail_schema
     from ba_agent.intel.market_rag import generate_market_intel_benchmarks
+    from ba_agent.multimodal.vision_voice import generate_synthetic_filing_chart_image
 
     _, prov_records = generate_all_synthetic_benchmarks(seed=42)
     _, dirty_prov, _ = generate_dirty_omniretail_benchmark(seed=42)
@@ -2704,7 +2790,8 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
     _, star_provs = generate_multitable_retail_schema(seed=42)
     _, pnl_prov = generate_channel_pnl_benchmark(seed=42)
     _, radar_prov, _ = generate_store_anomaly_radar_benchmark(seed=42)
-    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov, peer_prov, *star_provs, pnl_prov, radar_prov]
+    _, _, vision_prov = generate_synthetic_filing_chart_image()
+    prov_records = [*prov_records, dirty_prov, lcy_prov, *causal_provs, *fc_provs, rca_prov, peer_prov, *star_provs, pnl_prov, radar_prov, vision_prov]
 
     # 6. Generate File 2: `test_cases_and_records_<version>.docx` (Microsoft Word)
     now_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
@@ -2809,14 +2896,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v3.0.0")
+    parser.add_argument("--version", default="v3.2.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="★【第三代里程碑】(v3.0.0)：实现形态A(桌面/Web)与形态B(Flutter)跨端SQLite会话状态指纹同步、双向高管看板(Pinboard)、四格式交付物一键生成与纯Dart字节级SHA-256下载验真；完成Android Release APK与Flutter Web原生真实编译打包验收",
+        default="【多模态视觉与语音BI】(v3.2.0)：上线Gemini 4多模态财报/图表截图结构化识读+Python沙箱财务复算与Zero-PII视觉拦截引擎；上线Gemini Transcribe 1语音BI提问术语校准与Gemini 3.8 Flash TTS高管音频简报WAV合成，并在形态A与形态B双端同步集成",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

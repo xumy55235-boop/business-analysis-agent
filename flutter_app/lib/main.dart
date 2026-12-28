@@ -50,7 +50,7 @@ class _BaAgentFlutterAppState extends State<BaAgentFlutterApp> {
       listenable: _controller,
       builder: (context, _) {
         return MaterialApp(
-          title: 'BA-Agent Studio (形态 B · v3.0.0)',
+          title: 'BA-Agent Studio (形态 B · v3.2.0)',
           debugShowCheckedModeBanner: false,
           theme: ExecutiveTheme.light(),
           darkTheme: ExecutiveTheme.dark(),
@@ -154,7 +154,7 @@ class _MorphologyBHomeShellState extends State<MorphologyBHomeShell> {
           children: [
             const Flexible(
               child: Text(
-                'BA-Agent Studio · 形态 B (v3.0.0)',
+                'BA-Agent Studio · 形态 B (v3.2.0)',
                 overflow: TextOverflow.ellipsis,
               ),
             ),

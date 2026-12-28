@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v3.0.0",
-    [string]$Summary = "★【第三代里程碑】(v3.0.0)：实现形态A(桌面/Web)与形态B(Flutter)跨端SQLite会话状态指纹同步、双向高管看板(Pinboard)、四格式交付物一键生成与纯Dart字节级SHA-256下载验真；完成Android Release APK与Flutter Web原生真实编译打包验收"
+    [string]$Version = "v3.2.0",
+    [string]$Summary = "【多模态视觉与语音BI】(v3.2.0)：上线Gemini 4多模态财报/图表截图结构化识读+Python沙箱财务复算与Zero-PII视觉拦截引擎；上线Gemini Transcribe 1语音BI提问术语校准与Gemini 3.8 Flash TTS高管音频简报WAV合成，并在形态A与形态B双端同步集成"
 )
 
 $ErrorActionPreference = "Stop"

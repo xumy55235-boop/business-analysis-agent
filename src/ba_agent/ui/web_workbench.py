@@ -13,7 +13,7 @@ from __future__ import annotations
 import html as html_lib
 
 
-def render_workbench_html(*, api_version: str = "3.0.0") -> str:
+def render_workbench_html(*, api_version: str = "3.2.0") -> str:
     """Render the self-contained Three-Pane Morphology A Web Workbench HTML."""
     ver = html_lib.escape(api_version)
     return f"""<!DOCTYPE html>
@@ -321,6 +321,16 @@ def render_workbench_html(*, api_version: str = "3.0.0") -> str:
           </div>
         </div>
 
+        <div style="display:flex;gap:8px;padding:6px 14px 0 14px;flex-wrap:wrap;align-items:center;background:var(--bg-surface);border-top:1px solid var(--border);">
+          <button id="btn-vision-ocr" class="btn btn-xs" type="button">📷 财报截图识读 (Vision OCR)</button>
+          <input id="vision-file-input" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
+          <button id="btn-voice-query" class="btn btn-xs" type="button">🎙️ 语音商业提问</button>
+          <button id="btn-voice-briefing" class="btn btn-xs" type="button">🔊 高管音频简报 (TTS WAV)</button>
+          <div id="voice-briefing-bar" style="display:none;align-items:center;gap:8px;font-size:11.5px;">
+            <audio id="voice-briefing-player" controls style="height:28px;"></audio>
+            <a id="voice-briefing-dl" class="btn btn-xs" download>下载 WAV</a>
+          </div>
+        </div>
         <div class="composer">
           <textarea id="question-input" placeholder="输入商业分析问题（如：使用3-Sigma与孤立森林异常雷达巡检全量门店KPI，并生成门店竞争散点图）..."></textarea>
           <button id="btn-send" class="btn btn-primary" type="button" style="height:48px;padding:0 20px;">发送分析</button>
@@ -938,6 +948,73 @@ def render_workbench_html(*, api_version: str = "3.0.0") -> str:
     document.getElementById("btn-send").addEventListener("click", sendAnalysisQuestion);
     document.getElementById("question-input").addEventListener("keydown", (e) => {{
       if (e.key === "Enter" && !e.shiftKey) {{ e.preventDefault(); sendAnalysisQuestion(); }}
+    }});
+
+    document.getElementById("btn-vision-ocr").addEventListener("click", async () => {{
+      if (!state.sessionId) return;
+      const btn = document.getElementById("btn-vision-ocr");
+      btn.disabled = true; btn.textContent = "📷 正在识图与沙箱复算...";
+      try {{
+        const fd = new FormData();
+        fd.append("use_demo_screenshot", "true");
+        fd.append("save_to_session", "true");
+        const r = await fetch(`/api/v1/sessions/${{state.sessionId}}/vision/extract`, {{ method: "POST", body: fd }});
+        const data = await r.json();
+        if (!r.ok) {{
+          appendChatCard("agent", `<span class="stage-pill" style="background:rgba(239,68,68,0.18);color:var(--coral)">VISION BLOCKED</span><div>${{escapeHtml(data.message || data.detail || "识图失败")}}</div>`);
+        }} else {{
+          appendChatCard("agent", `<span class="stage-pill pass">VISION OCR · ${{escapeHtml(data.engine_mode)}}</span><pre class="report-pre" style="margin:6px 0 0 0">${{escapeHtml(data.summary_markdown || "")}}</pre>`);
+          await selectSession(state.sessionId);
+        }}
+      }} finally {{
+        btn.disabled = false; btn.textContent = "📷 财报截图识读 (Vision OCR)";
+      }}
+    }});
+
+    document.getElementById("btn-voice-query").addEventListener("click", async () => {{
+      if (!state.sessionId) return;
+      const hint = document.getElementById("question-input").value.trim() || "请分析各门店毛鸡MV与净罗阿斯，定位异常亏损门店";
+      const btn = document.getElementById("btn-voice-query");
+      btn.disabled = true; btn.textContent = "🎙️ 语音转写推演中...";
+      try {{
+        const fd = new FormData();
+        fd.append("transcript_hint", hint);
+        fd.append("run_analysis", "true");
+        const r = await fetch(`/api/v1/sessions/${{state.sessionId}}/voice/query`, {{ method: "POST", body: fd }});
+        const data = await r.json();
+        if (r.ok) {{
+          document.getElementById("question-input").value = data.normalized_bi_question || hint;
+          appendChatCard("agent", `<span class="stage-pill pass">VOICE BI · ${{escapeHtml(data.engine_mode)}}</span><div><strong>语音转写校准：</strong>${{escapeHtml(data.normalized_bi_question)}}</div><pre class="report-pre" style="margin:6px 0 0 0">${{escapeHtml(((data.analysis_summary || {{}}).report_markdown || "").slice(0, 480))}}</pre>`);
+          await selectSession(state.sessionId);
+        }}
+      }} finally {{
+        btn.disabled = false; btn.textContent = "🎙️ 语音商业提问";
+      }}
+    }});
+
+    document.getElementById("btn-voice-briefing").addEventListener("click", async () => {{
+      if (!state.sessionId) return;
+      const btn = document.getElementById("btn-voice-briefing");
+      btn.disabled = true; btn.textContent = "🔊 合成高管简报中...";
+      try {{
+        const r = await fetch(`/api/v1/sessions/${{state.sessionId}}/voice/briefing`, {{
+          method: "POST",
+          headers: {{ "Content-Type": "application/json" }},
+          body: JSON.stringify({{ voice: "Kore" }}),
+        }});
+        const data = await r.json();
+        if (r.ok) {{
+          const bar = document.getElementById("voice-briefing-bar");
+          const player = document.getElementById("voice-briefing-player");
+          const dl = document.getElementById("voice-briefing-dl");
+          player.src = data.download_url;
+          dl.href = data.download_url;
+          bar.style.display = "inline-flex";
+          appendChatCard("agent", `<span class="stage-pill pass">VOICE BRIEFING · ${{data.duration_seconds}}s WAV</span><div>${{escapeHtml(data.script_text)}}</div>`);
+        }}
+      }} finally {{
+        btn.disabled = false; btn.textContent = "🔊 高管音频简报 (TTS WAV)";
+      }}
     }});
 
     document.getElementById("btn-export-all").addEventListener("click", async () => {{
