@@ -53,8 +53,10 @@ class LocalPiiRedactor {
   static int _rotr(int x, int n) => ((x >>> n) | (x << (32 - n))) & 0xffffffff;
 
   /// Compute lowercase 64-character hex SHA-256 digest for UTF-8 text.
-  static String sha256Hex(String input) {
-    final bytes = utf8.encode(input);
+  static String sha256Hex(String input) => sha256Bytes(utf8.encode(input));
+
+  /// Compute lowercase 64-character hex SHA-256 digest for arbitrary binary bytes.
+  static String sha256Bytes(List<int> bytes) {
     final bitLen = bytes.length * 8;
     final padLen = ((56 - (bytes.length + 1) % 64) + 64) % 64;
     final totalLen = bytes.length + 1 + padLen + 8;

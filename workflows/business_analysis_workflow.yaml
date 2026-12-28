@@ -5,7 +5,7 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "2.8.0"
+version: "3.0.0"
 updated_at: "2026-12-28"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
@@ -41,6 +41,13 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "cross_device_sync_and_native_apk"
+      name: "★【第三代里程碑】形态 A + 形态 B 双端会话互通、双向高管看板、四格式 SHA-256 交付中心与 Android Release APK 原生打包 (v3.0.0)"
+      core_operators:
+        - "SyncDeliveryCenterView"
+        - "SessionSyncSnapshot"
+        - "downloadExportToFile"
+        - "build_release_apps.ps1"
     - id: "morphology_b_mobile_cockpit_and_pii_wizard"
       name: "【形态 B 核心界面】Flutter 掌上高管驾驶舱、手势缩放交互图表、语法高亮代码顾问与移动端本地 SHA-256 脱敏向导 (v2.8.0)"
       core_operators:

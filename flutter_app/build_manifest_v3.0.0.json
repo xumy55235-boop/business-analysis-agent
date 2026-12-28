@@ -1,0 +1,28 @@
+﻿{
+    "version":  "3.0.0",
+    "built_at_utc":  "2026-12-28T05:15:45Z",
+    "staging_dir":  "D:\\dev\\tmp\\ba_agent_flutter_build",
+    "flutter_sdk":  "3.50.2 (D:\\dev\\flutter)",
+    "android_sdk":  "36.0.0 (D:\\dev\\android-sdk)",
+    "gradle_user_home":  "D:\\dev\\gradle_home",
+    "android_apk":  {
+                        "built":  true,
+                        "filename":  "BA-Agent-Studio-v3.0.0-android-release.apk",
+                        "size_bytes":  49821965,
+                        "sha256":  "681c569e2aa603a8cbe4430c2fc7eafb5eaf8220161ba48508e7f4d3808a70e8",
+                        "application_id":  "com.baagent.ba_agent_flutter",
+                        "internet_permission":  true,
+                        "cleartext_lan_http":  true
+                    },
+    "flutter_web":  {
+                        "built":  false,
+                        "main_dart_js_bytes":  0
+                    },
+    "windows_desktop":  {
+                            "morphology_a_pywebview_ready":  true,
+                            "morphology_a_launcher":  "启动商业分析智能体_桌面版.bat",
+                            "flutter_vs_cpp_installed":  false,
+                            "flutter_windows_exe_built":  false,
+                            "note":  "Visual Studio C++ Desktop workload not installed; Morphology A PyWebView Edge WebView2 native desktop window app is active and verified."
+                        }
+}

@@ -14,8 +14,10 @@ Capabilities:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import socket
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -381,10 +383,47 @@ def _api_get_plotly_js() -> str:
     return _API_PLOTLY_JS_CACHE
 
 
+def _api_compute_sync_fingerprint(sess: dict[str, Any]) -> str:
+    """Compute a deterministic SHA-256 state fingerprint for Morphology A <-> B sync checks."""
+    canonical = {
+        "session_id": sess["session_id"],
+        "title": sess["title"],
+        "updated_at": sess["updated_at"],
+        "table_ids": [t["table_id"] for t in sess.get("tables", [])],
+        "message_ids": [m["message_id"] for m in sess.get("messages", [])],
+        "pinned_chart_ids": [str(c.get("chart_id", "")) for c in sess.get("pinned_charts", [])],
+        "export_ids": [e["export_id"] for e in sess.get("exports", [])],
+    }
+    raw = json.dumps(canonical, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _api_detect_lan_ipv4_addresses() -> list[str]:
+    """Return local loopback + LAN IPv4 addresses so Android/Flutter clients can connect over Wi-Fi."""
+    ips: list[str] = ["127.0.0.1"]
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            ip = str(info[4][0])
+            if ip and ip not in ips and not ip.startswith("169.254."):
+                ips.append(ip)
+    except OSError:
+        pass
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            primary_ip = str(s.getsockname()[0])
+            if primary_ip and primary_ip not in ips:
+                ips.append(primary_ip)
+    except OSError:
+        pass
+    return ips
+
+
 def create_app(
     workspace_dir: str | Path | None = None,
     *,
-    api_version: str = "2.8.0",
+    api_version: str = "3.0.0",
 ) -> FastAPI:
     """Create the FastAPI async streaming application shared by Morphology A & B."""
     ws_path = Path(workspace_dir) if workspace_dir else Path("./.ba_agent_workspace")
@@ -854,6 +893,69 @@ def create_app(
             "total_size_bytes": bundle.total_size_bytes,
             "exports": registered,
         }
+
+    @app.get("/api/v1/system/discovery")
+    def system_discovery() -> dict[str, Any]:
+        lan_ips = _api_detect_lan_ipv4_addresses()
+        return {
+            "version": api_version,
+            "zero_pii_redline": True,
+            "lan_ipv4_addresses": lan_ips,
+            "android_emulator_host": "10.0.2.2",
+            "morphologies": {
+                "morphology_a": "Three-Pane Web Workbench + PyWebView Edge WebView2 Windows Native Desktop App",
+                "morphology_b": "Flutter 3.50 Cross-Platform Native Client (Android APK + Web PWA / Windows)",
+            },
+            "shared_workspace_db": str(store.db_path.name),
+            "session_count": len(store.list_sessions()),
+        }
+
+    @app.get("/api/v1/sessions/{session_id}/sync-bundle")
+    def get_session_sync_bundle(session_id: str) -> dict[str, Any]:
+        try:
+            sess = store.get_session(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        enriched_exports = [
+            {
+                **exp,
+                "download_url": f"/api/v1/exports/{exp['export_id']}/download",
+            }
+            for exp in sess.get("exports", [])
+        ]
+        return {
+            "session_id": sess["session_id"],
+            "title": sess["title"],
+            "industry_domain": sess["industry_domain"],
+            "created_at": sess["created_at"],
+            "updated_at": sess["updated_at"],
+            "sync_fingerprint": _api_compute_sync_fingerprint(sess),
+            "counts": {
+                "tables": len(sess.get("tables", [])),
+                "messages": len(sess.get("messages", [])),
+                "pinned_charts": len(sess.get("pinned_charts", [])),
+                "exports": len(enriched_exports),
+            },
+            "tables": sess.get("tables", []),
+            "messages": sess.get("messages", []),
+            "pinned_charts": sess.get("pinned_charts", []),
+            "exports": enriched_exports,
+        }
+
+    @app.get("/api/v1/sessions/{session_id}/exports")
+    def list_session_exports(session_id: str) -> dict[str, Any]:
+        try:
+            store.get_session(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        items = [
+            {
+                **exp,
+                "download_url": f"/api/v1/exports/{exp['export_id']}/download",
+            }
+            for exp in store.list_exports(session_id)
+        ]
+        return {"session_id": session_id, "count": len(items), "exports": items}
 
     @app.get("/api/v1/exports/{export_id}/download")
     def download_export(export_id: str) -> FileResponse:

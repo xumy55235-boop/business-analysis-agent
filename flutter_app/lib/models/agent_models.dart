@@ -27,7 +27,7 @@ class ServerHealthInfo {
     final models = (json['gemini_models'] as Map<String, dynamic>?) ?? const {};
     return ServerHealthInfo(
       status: (json['status'] ?? 'unknown').toString(),
-      version: (json['version'] ?? '2.6.0').toString(),
+      version: (json['version'] ?? '3.0.0').toString(),
       zeroPiiRedline: json['zero_pii_redline'] == true,
       supportedChartTypes: ((json['supported_chart_types'] as List<dynamic>?) ??
               const [])
@@ -121,6 +121,171 @@ class SessionSummary {
   }
 }
 
+class PinnedChartRecord {
+  const PinnedChartRecord({
+    required this.chartId,
+    required this.chartType,
+    required this.title,
+    required this.figureJson,
+    this.insights = const [],
+  });
+
+  final String chartId;
+  final String chartType;
+  final String title;
+  final String figureJson;
+  final List<String> insights;
+
+  factory PinnedChartRecord.fromJson(Map<String, dynamic> json) {
+    return PinnedChartRecord(
+      chartId: (json['chart_id'] ?? '').toString(),
+      chartType: (json['chart_type'] ?? 'custom').toString(),
+      title: (json['title'] ?? '').toString(),
+      figureJson: (json['figure_json'] ?? '{}').toString(),
+      insights: ((json['insights'] as List<dynamic>?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'chart_id': chartId,
+        'chart_type': chartType,
+        'title': title,
+        'figure_json': figureJson,
+        'insights': insights,
+      };
+}
+
+class ExportArtifactRecord {
+  const ExportArtifactRecord({
+    required this.exportId,
+    required this.formatName,
+    required this.filename,
+    required this.sizeBytes,
+    required this.sha256,
+    required this.downloadUrl,
+    required this.createdAt,
+  });
+
+  final String exportId;
+  final String formatName;
+  final String filename;
+  final int sizeBytes;
+  final String sha256;
+  final String downloadUrl;
+  final String createdAt;
+
+  factory ExportArtifactRecord.fromJson(Map<String, dynamic> json) {
+    final eid = (json['export_id'] ?? '').toString();
+    return ExportArtifactRecord(
+      exportId: eid,
+      formatName: (json['format_name'] ?? 'unknown').toString(),
+      filename: (json['filename'] ?? 'report').toString(),
+      sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+      sha256: (json['sha256'] ?? '').toString(),
+      downloadUrl:
+          (json['download_url'] ?? '/api/v1/exports/$eid/download').toString(),
+      createdAt: (json['created_at'] ?? '').toString(),
+    );
+  }
+}
+
+class SessionMessageRecord {
+  const SessionMessageRecord({
+    required this.messageId,
+    required this.role,
+    required this.content,
+    required this.auditVerdict,
+    required this.createdAt,
+  });
+
+  final String messageId;
+  final String role;
+  final String content;
+  final String auditVerdict;
+  final String createdAt;
+
+  factory SessionMessageRecord.fromJson(Map<String, dynamic> json) {
+    return SessionMessageRecord(
+      messageId: (json['message_id'] ?? '').toString(),
+      role: (json['role'] ?? 'assistant').toString(),
+      content: (json['content'] ?? '').toString(),
+      auditVerdict: (json['audit_verdict'] ?? '').toString(),
+      createdAt: (json['created_at'] ?? '').toString(),
+    );
+  }
+}
+
+class SessionSyncSnapshot {
+  const SessionSyncSnapshot({
+    required this.sessionId,
+    required this.title,
+    required this.industryDomain,
+    required this.updatedAt,
+    required this.syncFingerprint,
+    required this.tableCount,
+    required this.messages,
+    required this.pinnedCharts,
+    required this.exports,
+  });
+
+  final String sessionId;
+  final String title;
+  final String industryDomain;
+  final String updatedAt;
+  final String syncFingerprint;
+  final int tableCount;
+  final List<SessionMessageRecord> messages;
+  final List<PinnedChartRecord> pinnedCharts;
+  final List<ExportArtifactRecord> exports;
+
+  factory SessionSyncSnapshot.fromJson(Map<String, dynamic> json) {
+    final counts = (json['counts'] as Map<String, dynamic>?) ?? const {};
+    final tables = (json['tables'] as List<dynamic>?) ?? const [];
+    final rawMsgs = (json['messages'] as List<dynamic>?) ?? const [];
+    final rawPinned = (json['pinned_charts'] as List<dynamic>?) ?? const [];
+    final rawExports = (json['exports'] as List<dynamic>?) ?? const [];
+    return SessionSyncSnapshot(
+      sessionId: (json['session_id'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      industryDomain: (json['industry_domain'] ?? 'cross_industry').toString(),
+      updatedAt: (json['updated_at'] ?? '').toString(),
+      syncFingerprint: (json['sync_fingerprint'] ?? '').toString(),
+      tableCount: (counts['tables'] as num?)?.toInt() ?? tables.length,
+      messages: rawMsgs
+          .map((e) => SessionMessageRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
+      pinnedCharts: rawPinned
+          .map((e) => PinnedChartRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
+      exports: rawExports
+          .map((e) => ExportArtifactRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
+    );
+  }
+}
+
+class ExportDownloadResult {
+  const ExportDownloadResult({
+    required this.exportId,
+    required this.formatName,
+    required this.savedPath,
+    required this.byteLength,
+    required this.computedSha256,
+    required this.serverSha256,
+    required this.checksumVerified,
+  });
+
+  final String exportId;
+  final String formatName;
+  final String savedPath;
+  final int byteLength;
+  final String computedSha256;
+  final String serverSha256;
+  final bool checksumVerified;
+}
+
 class StreamFrame {
   const StreamFrame({
     required this.event,
@@ -150,7 +315,7 @@ class StreamFrame {
 class OfflineDemoFixtures {
   static const ServerHealthInfo health = ServerHealthInfo(
     status: 'offline_demo',
-    version: '2.8.0',
+    version: '3.0.0',
     zeroPiiRedline: true,
     supportedChartTypes: [
       'waterfall_attribution',
@@ -260,7 +425,7 @@ class OfflineDemoFixtures {
             'H1: 联合 3-Sigma 与 Isolation Forest 定位跨指标利润倒挂门店',
             'H2: 评估门店健康度评分并生成四象限竞争力洞察',
           ],
-          'version': '2.8.0',
+          'version': '3.0.0',
         },
       ),
       StreamFrame(
@@ -303,4 +468,60 @@ class OfflineDemoFixtures {
       ),
     ];
   }
+
+  static const List<PinnedChartRecord> offlinePinnedCharts = [
+    PinnedChartRecord(
+      chartId: 'offline_waterfall_pnl',
+      chartType: 'waterfall_attribution',
+      title: 'What-If 全渠道利润桥瀑布图（跨端共享示例）',
+      figureJson: '{"data":[],"layout":{"title":"What-If Profit Bridge"}}',
+      insights: ['淘汰末位20%渠道 + 涨价4% 预计净利增厚 +¥373,144'],
+    ),
+    PinnedChartRecord(
+      chartId: 'offline_store_radar',
+      chartType: 'store_scatter',
+      title: '180店双引擎异常雷达竞争散点图',
+      figureJson: '{"data":[],"layout":{"title":"Store Radar"}}',
+      insights: ['6 家双引擎 CRITICAL 异常门店已自动标红'],
+    ),
+  ];
+
+  static const List<ExportArtifactRecord> offlineExports = [
+    ExportArtifactRecord(
+      exportId: 'offline_html',
+      formatName: 'html',
+      filename: 'ba_agent_executive_dashboard_v3.0.0.html',
+      sizeBytes: 4920140,
+      sha256: 'offline_demo_preview_html_checksum',
+      downloadUrl: '/api/v1/exports/offline_html/download',
+      createdAt: 'local',
+    ),
+    ExportArtifactRecord(
+      exportId: 'offline_pdf',
+      formatName: 'pdf',
+      filename: 'ba_agent_executive_report_v3.0.0.pdf',
+      sizeBytes: 318420,
+      sha256: 'offline_demo_preview_pdf_checksum',
+      downloadUrl: '/api/v1/exports/offline_pdf/download',
+      createdAt: 'local',
+    ),
+    ExportArtifactRecord(
+      exportId: 'offline_pptx',
+      formatName: 'pptx',
+      filename: 'ba_agent_board_deck_v3.0.0.pptx',
+      sizeBytes: 94210,
+      sha256: 'offline_demo_preview_pptx_checksum',
+      downloadUrl: '/api/v1/exports/offline_pptx/download',
+      createdAt: 'local',
+    ),
+    ExportArtifactRecord(
+      exportId: 'offline_excel',
+      formatName: 'excel',
+      filename: 'ba_agent_dynamic_model_v3.0.0.xlsx',
+      sizeBytes: 42860,
+      sha256: 'offline_demo_preview_excel_checksum',
+      downloadUrl: '/api/v1/exports/offline_excel/download',
+      createdAt: 'local',
+    ),
+  ];
 }

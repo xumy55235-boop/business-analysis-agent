@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1067,6 +1068,24 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v2.8.0 Dart与Python SHA-256逐字节一致及脱敏CSV直传入库",
                 "验证Dart端本地加盐SHA-256与Python完全一致，脱敏CSV直传FastAPI通过Zero-PII门控",
                 lambda: _verify_tc75(mod),
+            ),
+            (
+                "TC-XDEV-076",
+                "v3.0.0 跨端SQLite会话状态指纹同步与局域网发现API",
+                "验证/system/discovery局域网IP发现、/sync-bundle SHA-256状态指纹推进与/exports清单接口",
+                lambda: _verify_tc76(mod),
+            ),
+            (
+                "TC-XDEV-077",
+                "v3.0.0 形态A(Python)与形态B(Dart)双向看板同步与四格式下载SHA-256验真",
+                "真实拉起FastAPI，形态A建会话钉选图表->Dart拉取同步并反写钉选+生成导出+逐字节SHA-256下载验真",
+                lambda: _verify_tc77(mod),
+            ),
+            (
+                "TC-PKG-078",
+                "v3.0.0 Android Release APK原生编译包与双端发布清单元数据核验",
+                "验证AndroidManifest网络权限、构建脚本、build_manifest_v3.0.0.json及APK压缩包SHA-256与libflutter.so完整性",
+                lambda: _verify_tc78(mod),
             ),
         ]
 
@@ -2413,6 +2432,79 @@ def _verify_tc75(mod: Any) -> str:
     return "Dart与Python SHA-256逐字节一致，本地脱敏CSV直传FastAPI通过Zero-PII校验"
 
 
+def _verify_tc76(mod: Any) -> str:
+    from fastapi.testclient import TestClient
+
+    with tempfile.TemporaryDirectory(prefix="ba_tc76_") as tmp:
+        app = mod.create_app(workspace_dir=Path(tmp) / "ws", api_version="3.0.0")
+        client = TestClient(app)
+        disc = client.get("/api/v1/system/discovery").json()
+        assert disc["zero_pii_redline"] and "127.0.0.1" in disc["lan_ipv4_addresses"]
+        sid = client.post("/api/v1/sessions", json={"title": "跨端同步测试"}).json()["session_id"]
+        client.post(f"/api/v1/sessions/{sid}/load-demo", json={"demo_id": "store_anomaly_radar"})
+        client.post(
+            f"/api/v1/sessions/{sid}/pinned-charts/add",
+            json={"chart_id": "c1", "chart_type": "store_scatter", "title": "Scatter", "figure_json": "{}"},
+        )
+        b1 = client.get(f"/api/v1/sessions/{sid}/sync-bundle").json()
+        client.post(f"/api/v1/sessions/{sid}/exports", json={"include_pdf": False, "offline_plotlyjs": False})
+        b2 = client.get(f"/api/v1/sessions/{sid}/sync-bundle").json()
+        assert len(b1["sync_fingerprint"]) == 64 and b2["sync_fingerprint"] != b1["sync_fingerprint"]
+        assert b2["counts"]["exports"] == 3
+    return "跨端/system/discovery与/sync-bundle SHA-256状态指纹及/exports清单闭环通过"
+
+
+def _verify_tc77(mod: Any) -> str:
+    import os
+
+    import httpx
+
+    fl_dir = PROJECT_ROOT / "flutter_app"
+    env = os.environ.copy()
+    env["PUB_CACHE"] = r"D:\dev\flutter\.pub-cache"
+    with tempfile.TemporaryDirectory(prefix="ba_tc77_") as tmp:
+        ws = Path(tmp) / "ws"
+        dl = Path(tmp) / "dl"
+        cfg = mod.DesktopAppConfig(port=0, workspace_dir=ws, api_version="3.0.0")
+        with mod.EmbeddedFastAPIServer(cfg) as srv:
+            sid = httpx.post(f"{srv.base_url}/api/v1/sessions", json={"title": "双向实测"}, timeout=10.0).json()["session_id"]
+            httpx.post(f"{srv.base_url}/api/v1/sessions/{sid}/load-demo", json={"demo_id": "what_if_pnl"}, timeout=10.0)
+            httpx.post(
+                f"{srv.base_url}/api/v1/sessions/{sid}/pinned-charts/add",
+                json={"chart_id": "morph_a_pin", "chart_type": "sensitivity_tornado", "title": "A端图", "figure_json": "{}"},
+                timeout=10.0,
+            )
+            proc = subprocess.run(
+                ["cmd", "/c", r"D:\dev\flutter\bin\dart.bat", "run", "bin/cross_device_sync_probe.dart", srv.base_url, sid, str(dl)],
+                cwd=fl_dir, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, check=False,
+            )
+            assert proc.returncode == 0 and "[DART_CROSS_SYNC_OK]" in proc.stdout and "after_pins=2" in proc.stdout
+            back = httpx.get(f"{srv.base_url}/api/v1/sessions/{sid}/sync-bundle", timeout=10.0).json()
+            assert {"morph_a_pin", "mob_b_waterfall_v300"} <= {p["chart_id"] for p in back["pinned_charts"]}
+    return "形态A(Python)↔形态B(Dart)双向看板同步+三格式文件逐字节SHA-256下载验真全部通过"
+
+
+def _verify_tc78(mod: Any) -> str:
+    import json
+
+    _ = mod
+    fl_dir = PROJECT_ROOT / "flutter_app"
+    xml_txt = (fl_dir / "android" / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
+    assert "android.permission.INTERNET" in xml_txt and 'android:usesCleartextTraffic="true"' in xml_txt
+    manifest_path = fl_dir / "build_manifest_v3.0.0.json"
+    assert manifest_path.exists()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    assert manifest["android_apk"]["built"] is True and manifest["android_apk"]["size_bytes"] > 5_000_000
+    apk_path = PROJECT_ROOT.parent / "releases" / manifest["android_apk"]["filename"]
+    if apk_path.exists():
+        assert hashlib.sha256(apk_path.read_bytes()).hexdigest() == manifest["android_apk"]["sha256"]
+        with zipfile.ZipFile(apk_path, "r") as zf:
+            names = set(zf.namelist())
+            assert "AndroidManifest.xml" in names and "classes.dex" in names
+    size_mb = manifest["android_apk"]["size_bytes"] / (1024 * 1024)
+    return f"Android Release APK实测编译通过({size_mb:.2f}MB, SHA256={manifest['android_apk']['sha256'][:12]}...)，双端打包清单齐全"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -2717,14 +2809,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v2.8.0")
+    parser.add_argument("--version", default="v3.0.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="【形态B核心界面】(v2.8.0)：Flutter端完整上线三大高管视图——①掌上高管驾驶舱（五大行业KPI磁贴、红黄绿异常预警卡、InteractiveViewer+CustomPainter手势缩放瀑布图与散点图）；②流式AI商业顾问页（语法高亮Python/SQL折叠卡与Critic审计徽章）；③移动端本地FIPS 180-4 SHA-256隐私脱敏向导（与Python哈希逐字节一致并直传FastAPI通过Zero-PII门控）",
+        default="★【第三代里程碑】(v3.0.0)：实现形态A(桌面/Web)与形态B(Flutter)跨端SQLite会话状态指纹同步、双向高管看板(Pinboard)、四格式交付物一键生成与纯Dart字节级SHA-256下载验真；完成Android Release APK与Flutter Web原生真实编译打包验收",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

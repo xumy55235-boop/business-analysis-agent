@@ -106,7 +106,7 @@ data: {"event":"done","seq":3,"timestamp":"2026-12-28T04:00:02Z","data":{"chart_
   });
 
   testWidgets(
-    'Morphology B v2.8.0 renders Cockpit, Advisor Code Card & PII Redaction Wizard',
+    'Morphology B v3.0.0 renders Cockpit, Advisor Code Card, PII Wizard & Sync Delivery Center',
     (tester) async {
       final controller = WorkbenchController();
       await tester.pumpWidget(
@@ -131,6 +131,8 @@ data: {"event":"done","seq":3,"timestamp":"2026-12-28T04:00:02Z","data":{"chart_
           matching: find.byType(Scrollable),
         ).first,
       );
+      await tester.ensureVisible(find.byKey(const Key('btn_switch_cockpit_chart')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('btn_switch_cockpit_chart')));
       await tester.pumpAndSettle();
       expect(find.textContaining('散点图'), findsWidgets);
@@ -154,6 +156,23 @@ data: {"event":"done","seq":3,"timestamp":"2026-12-28T04:00:02Z","data":{"chart_
       await tester.pumpAndSettle();
       expect(find.textContaining('Zero-PII 门控复核通过'), findsOneWidget);
       expect(find.textContaining('脱敏完成'), findsOneWidget);
+
+      // View 4 (v3.0.0): Cross-Device Sync, Shared Pinboard & 4-Format Deliverable Center
+      await tester.tap(find.text('互通交付'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('双端同步高管看板'), findsOneWidget);
+      expect(find.textContaining('四格式商业汇报交付中心'), findsOneWidget);
+
+      final initialPinCount = controller.pinnedCharts.length;
+      await tester.tap(find.byKey(const Key('btn_pin_sample_chart')));
+      await tester.pumpAndSettle();
+      expect(controller.pinnedCharts.length, initialPinCount + 1);
+      expect(find.textContaining('移动端钉选'), findsWidgets);
+
+      await tester.enterText(find.byKey(const Key('input_new_session_title')), '跨端双屏测试会话');
+      await tester.tap(find.byKey(const Key('btn_create_session')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('跨端双屏测试会话'), findsWidgets);
     },
   );
 }

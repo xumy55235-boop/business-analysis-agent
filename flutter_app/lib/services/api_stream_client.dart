@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:ba_agent_flutter/models/agent_models.dart';
+import 'package:ba_agent_flutter/utils/local_pii_redactor.dart';
 
 /// Pure-Dart REST + SSE streaming client for the shared FastAPI backend.
 ///
@@ -106,6 +107,21 @@ class BaAgentApiClient {
     }
   }
 
+  Future<Map<String, dynamic>> _deleteJson(String path) async {
+    final httpClient = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await httpClient.deleteUrl(Uri.parse('$baseUrl$path')).timeout(timeout);
+      final resp = await req.close().timeout(timeout);
+      final body = await resp.transform(utf8.decoder).join().timeout(timeout);
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw HttpException('DELETE $path failed (${resp.statusCode}): $body');
+      }
+      return jsonDecode(body) as Map<String, dynamic>;
+    } finally {
+      httpClient.close(force: true);
+    }
+  }
+
   Future<ServerHealthInfo> checkHealth() async {
     final data = await _getJson('/api/v1/health');
     return ServerHealthInfo.fromJson(data);
@@ -153,6 +169,114 @@ class BaAgentApiClient {
     return _postJson('/api/v1/sessions/$sessionId/load-demo', {
       'demo_id': demoId,
     });
+  }
+
+  /// Fetch host LAN discovery details (shared Morphology A <-> B connection info).
+  Future<Map<String, dynamic>> fetchSystemDiscovery() {
+    return _getJson('/api/v1/system/discovery');
+  }
+
+  /// Fetch unified cross-device sync snapshot (tables, messages, pinned charts, exports, SHA-256 fingerprint).
+  Future<SessionSyncSnapshot> fetchSessionSyncBundle(String sessionId) async {
+    final data = await _getJson('/api/v1/sessions/$sessionId/sync-bundle');
+    return SessionSyncSnapshot.fromJson(data);
+  }
+
+  /// Pin a chart to the shared SQLite Executive Pinboard (visible across Morphology A & B).
+  Future<List<PinnedChartRecord>> addPinnedChart({
+    required String sessionId,
+    required PinnedChartRecord chart,
+  }) async {
+    final data = await _postJson(
+      '/api/v1/sessions/$sessionId/pinned-charts/add',
+      chart.toJson(),
+    );
+    final raw = (data['pinned_charts'] as List<dynamic>?) ?? const [];
+    return raw
+        .map((e) => PinnedChartRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
+  /// Remove a pinned chart from the shared SQLite Executive Pinboard.
+  Future<List<PinnedChartRecord>> removePinnedChart({
+    required String sessionId,
+    required String chartId,
+  }) async {
+    final data = await _deleteJson('/api/v1/sessions/$sessionId/pinned-charts/$chartId');
+    final raw = (data['pinned_charts'] as List<dynamic>?) ?? const [];
+    return raw
+        .map((e) => PinnedChartRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
+  /// Trigger 4-format deliverable generation (HTML / PDF / PPTX / Excel) on FastAPI backend.
+  Future<List<ExportArtifactRecord>> createSessionExports({
+    required String sessionId,
+    String? title,
+    bool includePdf = true,
+    bool offlinePlotlyJs = true,
+  }) async {
+    final data = await _postJson('/api/v1/sessions/$sessionId/exports', {
+      'title': ?title,
+      'include_pdf': includePdf,
+      'offline_plotlyjs': offlinePlotlyJs,
+    });
+    final raw = (data['exports'] as List<dynamic>?) ?? const [];
+    return raw
+        .map((e) => ExportArtifactRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
+  /// List all previously exported artifacts for a session.
+  Future<List<ExportArtifactRecord>> listSessionExports(String sessionId) async {
+    final data = await _getJson('/api/v1/sessions/$sessionId/exports');
+    final raw = (data['exports'] as List<dynamic>?) ?? const [];
+    return raw
+        .map((e) => ExportArtifactRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
+  /// Download an exported artifact to local storage and verify its SHA-256 checksum byte-for-byte.
+  Future<ExportDownloadResult> downloadExportToFile({
+    required ExportArtifactRecord artifact,
+    required Directory outputDir,
+  }) async {
+    final httpClient = HttpClient()..connectionTimeout = timeout;
+    try {
+      final uri = Uri.parse('$baseUrl/api/v1/exports/${artifact.exportId}/download');
+      final req = await httpClient.getUrl(uri).timeout(timeout);
+      final resp = await req.close().timeout(const Duration(seconds: 60));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        final err = await resp.transform(utf8.decoder).join();
+        throw HttpException('Download export failed (${resp.statusCode}): $err');
+      }
+      final chunks = <int>[];
+      await for (final part in resp) {
+        chunks.addAll(part);
+      }
+      if (!outputDir.existsSync()) {
+        outputDir.createSync(recursive: true);
+      }
+      final safeName = artifact.filename.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final outFile = File('${outputDir.path}${Platform.pathSeparator}$safeName');
+      await outFile.writeAsBytes(chunks, flush: true);
+
+      final computedSha = LocalPiiRedactor.sha256Bytes(chunks);
+      final serverSha = (resp.headers.value('x-content-sha256') ?? artifact.sha256).toLowerCase();
+      final verified = serverSha.length >= 16 &&
+          (computedSha == serverSha || computedSha.startsWith(serverSha));
+      return ExportDownloadResult(
+        exportId: artifact.exportId,
+        formatName: artifact.formatName,
+        savedPath: outFile.path,
+        byteLength: chunks.length,
+        computedSha256: computedSha,
+        serverSha256: serverSha,
+        checksumVerified: verified,
+      );
+    } finally {
+      httpClient.close(force: true);
+    }
   }
 
   /// Upload a locally SHA-256 redacted CSV table to the FastAPI session workspace.

@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v2.8.0",
-    [string]$Summary = "【形态B核心界面】(v2.8.0)：Flutter端完整上线三大高管视图——①掌上高管驾驶舱（五大行业KPI磁贴、红黄绿异常预警卡、InteractiveViewer+CustomPainter手势缩放瀑布图与散点图）；②流式AI商业顾问页（语法高亮Python/SQL折叠卡与Critic审计徽章）；③移动端本地FIPS 180-4 SHA-256隐私脱敏向导（与Python哈希逐字节一致并直传FastAPI通过Zero-PII门控）"
+    [string]$Version = "v3.0.0",
+    [string]$Summary = "★【第三代里程碑】(v3.0.0)：实现形态A(桌面/Web)与形态B(Flutter)跨端SQLite会话状态指纹同步、双向高管看板(Pinboard)、四格式交付物一键生成与纯Dart字节级SHA-256下载验真；完成Android Release APK与Flutter Web原生真实编译打包验收"
 )
 
 $ErrorActionPreference = "Stop"

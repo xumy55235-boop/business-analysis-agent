@@ -3,6 +3,7 @@ import 'package:ba_agent_flutter/theme/executive_theme.dart';
 import 'package:ba_agent_flutter/views/advisor_chat_view.dart';
 import 'package:ba_agent_flutter/views/cockpit_view.dart';
 import 'package:ba_agent_flutter/views/pii_import_wizard_view.dart';
+import 'package:ba_agent_flutter/views/sync_delivery_center_view.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -49,7 +50,7 @@ class _BaAgentFlutterAppState extends State<BaAgentFlutterApp> {
       listenable: _controller,
       builder: (context, _) {
         return MaterialApp(
-          title: 'BA-Agent Studio (形态 B · v2.8.0)',
+          title: 'BA-Agent Studio (形态 B · v3.0.0)',
           debugShowCheckedModeBanner: false,
           theme: ExecutiveTheme.light(),
           darkTheme: ExecutiveTheme.dark(),
@@ -142,6 +143,7 @@ class _MorphologyBHomeShellState extends State<MorphologyBHomeShell> {
           questionController: _questionController,
         ),
         PiiImportWizardView(controller: ctrl),
+        SyncDeliveryCenterView(controller: ctrl),
         _buildMetricDictionaryPane(ctrl),
       ],
     );
@@ -152,7 +154,7 @@ class _MorphologyBHomeShellState extends State<MorphologyBHomeShell> {
           children: [
             const Flexible(
               child: Text(
-                'BA-Agent Studio · 形态 B (v2.8.0)',
+                'BA-Agent Studio · 形态 B (v3.0.0)',
                 overflow: TextOverflow.ellipsis,
               ),
             ),
@@ -216,6 +218,11 @@ class _MorphologyBHomeShellState extends State<MorphologyBHomeShell> {
                   label: Text('隐私导入'),
                 ),
                 NavigationRailDestination(
+                  icon: Icon(Icons.sync_alt_outlined),
+                  selectedIcon: Icon(Icons.sync_alt),
+                  label: Text('互通交付'),
+                ),
+                NavigationRailDestination(
                   icon: Icon(Icons.menu_book_outlined),
                   selectedIcon: Icon(Icons.menu_book),
                   label: Text('指标词典'),
@@ -234,6 +241,7 @@ class _MorphologyBHomeShellState extends State<MorphologyBHomeShell> {
                 NavigationDestination(icon: Icon(Icons.dashboard), label: '驾驶舱'),
                 NavigationDestination(icon: Icon(Icons.smart_toy), label: 'AI 顾问'),
                 NavigationDestination(icon: Icon(Icons.shield), label: '隐私导入'),
+                NavigationDestination(icon: Icon(Icons.sync_alt), label: '互通交付'),
                 NavigationDestination(icon: Icon(Icons.menu_book), label: '指标词典'),
               ],
             ),
