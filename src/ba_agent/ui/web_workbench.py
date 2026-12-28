@@ -13,7 +13,7 @@ from __future__ import annotations
 import html as html_lib
 
 
-def render_workbench_html(*, api_version: str = "2.4.0") -> str:
+def render_workbench_html(*, api_version: str = "2.6.0") -> str:
     """Render the self-contained Three-Pane Morphology A Web Workbench HTML."""
     ver = html_lib.escape(api_version)
     return f"""<!DOCTYPE html>

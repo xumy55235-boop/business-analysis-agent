@@ -570,6 +570,10 @@ def main() -> None:
         f"UIReady={{_dsk_rep['ui_ready']}}, OfflinePlotly={{_dsk_rep['offline_plotly_ready']}}, "
         f"CleanStop={{_dsk_rep['server_stopped_cleanly']}}"
     )
+    print(
+        "[v2.6.0 Morphology B Core ] Flutter 3.50 Windows+Android Client (flutter_app/) Ready | "
+        "SSE Stream Protocol & Offline Zero-PII Demo Aligned"
+    )
     print("=" * 84)
 
 
@@ -1029,6 +1033,24 @@ def verify_isolated_standalone_py(py_file: Path) -> tuple[str, list[dict[str, An
                 "v2.4.0 Windows双击一键启动器(.bat/.ps1)端到端校验",
                 "验证scripts/launch_desktop_app.ps1 -DryRun子进程退出码0且输出完整健康与回收标记",
                 lambda: _verify_tc70(mod),
+            ),
+            (
+                "TC-FLT-071",
+                "v2.6.0 Flutter 3.50跨平台工程结构与静态分析零告警",
+                "验证flutter_app/含Windows+Android双端入口且flutter analyze零错误零告警",
+                lambda: _verify_tc71(mod),
+            ),
+            (
+                "TC-FLT-072",
+                "v2.6.0 Flutter单元与Widget自动化测试套件",
+                "执行flutter test验证Dart SSE解析器、REST客户端、自动发现与深浅主题Widget渲染",
+                lambda: _verify_tc72(mod),
+            ),
+            (
+                "TC-FLT-073",
+                "v2.6.0 Python FastAPI与Dart SSE客户端跨运行时实测握手",
+                "拉起真实Python FastAPI服务并运行Dart sse_handshake消费全量8类SSE帧与AUDIT_PASSED",
+                lambda: _verify_tc73(mod),
             ),
         ]
 
@@ -2294,6 +2316,53 @@ def _verify_tc70(mod: Any) -> str:
     return "一键桌面启动器(launch_desktop_app.ps1 + .bat) Dry-Run子进程完整通过"
 
 
+def _verify_tc71(mod: Any) -> str:
+    import os
+
+    _ = mod
+    fl_dir = PROJECT_ROOT / "flutter_app"
+    env = os.environ.copy()
+    env["PUB_CACHE"] = r"D:\dev\flutter\.pub-cache"
+    proc = subprocess.run(
+        ["cmd", "/c", r"D:\dev\flutter\bin\flutter.bat", "analyze", "--no-pub"],
+        cwd=fl_dir, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, check=False,
+    )
+    assert proc.returncode == 0 and "No issues found!" in proc.stdout
+    return "Flutter 3.50 Windows+Android 工程结构完整，flutter analyze 零告警通过"
+
+
+def _verify_tc72(mod: Any) -> str:
+    import os
+
+    _ = mod
+    fl_dir = PROJECT_ROOT / "flutter_app"
+    env = os.environ.copy()
+    env["PUB_CACHE"] = r"D:\dev\flutter\.pub-cache"
+    proc = subprocess.run(
+        ["cmd", "/c", r"D:\dev\flutter\bin\flutter.bat", "test", "--no-pub"],
+        cwd=fl_dir, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+    )
+    assert proc.returncode == 0 and "All tests passed!" in proc.stdout
+    return "Flutter Dart SSE解析/HTTP客户端/响应式Widget测试全部通过"
+
+
+def _verify_tc73(mod: Any) -> str:
+    import os
+
+    fl_dir = PROJECT_ROOT / "flutter_app"
+    env = os.environ.copy()
+    env["PUB_CACHE"] = r"D:\dev\flutter\.pub-cache"
+    with tempfile.TemporaryDirectory(prefix="ba_tc73_") as tmp:
+        cfg = mod.DesktopAppConfig(port=0, workspace_dir=Path(tmp))
+        with mod.EmbeddedFastAPIServer(cfg) as srv:
+            proc = subprocess.run(
+                ["cmd", "/c", r"D:\dev\flutter\bin\dart.bat", "run", "bin/sse_handshake.dart", srv.base_url],
+                cwd=fl_dir, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False,
+            )
+            assert proc.returncode == 0 and "[DART_SSE_HANDSHAKE_OK]" in proc.stdout and "verdict=AUDIT_PASSED" in proc.stdout
+    return "Dart客户端实时消费Python FastAPI全量SSE流(plan..done)与AUDIT_PASSED握手成功"
+
+
 def _add_code_block(doc: docx.Document, code_text: str) -> None:
     p = doc.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
@@ -2598,14 +2667,14 @@ def build_two_file_iteration(version: str, repo_url: str, summary: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build strict 2-file (.py + .docx) iteration bundle.")
-    parser.add_argument("--version", default="v2.4.0")
+    parser.add_argument("--version", default="v2.6.0")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/xumy55235-boop/business-analysis-agent",
     )
     parser.add_argument(
         "--summary",
-        default="第二周收官版(v2.4.0)【形态A桌面封装完成】：上线基于PyWebView(Edge WebView2)的Windows独立原生桌面窗口App，内嵌自动空闲端口FastAPI服务线程、原生文件保存桥接(DesktopBridgeAPI)、关闭窗口安全回收后台进程与双击一键桌面启动器(.bat/.ps1)，形态A(桌面+Web双栖工作台)圆满闭环",
+        default="第三周首发版(v2.6.0)【形态B启航】：基于D盘Flutter 3.50.2(Dart 3.14.2)新建跨平台Windows+Android工程(flutter_app/)，实现商业深浅双主题(ExecutiveTheme)、纯Dart REST+SSE流式客户端(BaAgentApiClient)、本地/局域网自动发现与离线Zero-PII演示模式，通过flutter analyze零告警、flutter test全绿及Dart<->Python实时SSE跨运行时握手验真",
     )
     args = parser.parse_args()
     build_two_file_iteration(version=args.version, repo_url=args.repo_url, summary=args.summary)

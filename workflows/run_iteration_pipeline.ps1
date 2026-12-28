@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "v2.4.0",
-    [string]$Summary = "第二周收官版(v2.4.0)【形态A桌面封装完成】：上线基于PyWebView(Edge WebView2)的Windows独立原生桌面窗口App，内嵌自动空闲端口FastAPI服务线程、原生文件保存桥接(DesktopBridgeAPI)、关闭窗口安全回收后台进程与双击一键桌面启动器(.bat/.ps1)，形态A(桌面+Web双栖工作台)圆满闭环"
+    [string]$Version = "v2.6.0",
+    [string]$Summary = "第三周首发版(v2.6.0)【形态B启航】：基于D盘Flutter 3.50.2(Dart 3.14.2)新建跨平台Windows+Android工程(flutter_app/)，实现商业深浅双主题(ExecutiveTheme)、纯Dart REST+SSE流式客户端(BaAgentApiClient)、本地/局域网自动发现与离线Zero-PII演示模式，通过flutter analyze零告警、flutter test全绿及Dart<->Python实时SSE跨运行时握手验真"
 )
 
 $ErrorActionPreference = "Stop"

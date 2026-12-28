@@ -5,8 +5,8 @@
 # ==============================================================================
 
 workflow_id: "comprehensive_business_analysis_agent_workflow"
-version: "2.4.0"
-updated_at: "2026-12-22"
+version: "2.6.0"
+updated_at: "2026-12-28"
 repository_url: "https://github.com/xumy55235-boop/business-analysis-agent"
 primary_llm_sdk: "google-genai >= 3.5.0 (Interactions API)"
 
@@ -41,6 +41,13 @@ data_governance_gate:
 # ------------------------------------------------------------------------------
 multi_agent_runtime_dag:
   supported_industries:
+    - id: "morphology_b_flutter_core"
+      name: "【形态 B 启动】Flutter 3.50 跨平台客户端架构 (Windows + Android) 与 FastAPI SSE 流式通信层 (v2.6.0)"
+      core_operators:
+        - "BaAgentApiClient"
+        - "WorkbenchController"
+        - "ExecutiveTheme"
+        - "OfflineDemoFixtures"
     - id: "morphology_a_windows_desktop_app"
       name: "【形态 A 桌面封装收官】PyWebView Windows 原生桌面窗口 App + 内嵌 FastAPI 服务 + 双击一键启动器 (v2.4.0)"
       core_operators:
