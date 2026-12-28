@@ -28,6 +28,7 @@
 | `v2.3.0` | `2026-12-22` | `018f85c` | 【形态A高阶交互】(v2.3.0)：右侧画布新增7维可视化What-If经营参数滑块沙盘（ASP/销量/淘汰末位渠道/退货率/投流费/固定成本/WACC折现率实时拖动联动重算利润桥瀑布图、龙卷风敏感性图与DCF净现值）及一键固定(Pin)高管自定义经营大屏（跨刷新SQLite持久化），并通过Playwright Chromium真实浏览器端到端验收 | **67/67 (100.0%)** |
 | `v2.4.0` | `2026-12-22` | `b5aceba` | 第二周收官版(v2.4.0)【形态A桌面封装完成】：上线基于PyWebView(Edge WebView2)的Windows独立原生桌面窗口App，内嵌自动空闲端口FastAPI服务线程、原生文件保存桥接(DesktopBridgeAPI)、关闭窗口安全回收后台进程与双击一键桌面启动器(.bat/.ps1)，形态A(桌面+Web双栖工作台)圆满闭环 | **70/70 (100.0%)** |
 | `v2.6.0` | `2026-12-28` | `be09365` | 第三周首发版(v2.6.0)【形态B启航】：基于D盘Flutter 3.50.2(Dart 3.14.2)新建跨平台Windows+Android工程(flutter_app/)，实现商业深浅双主题(ExecutiveTheme)、纯Dart REST+SSE流式客户端(BaAgentApiClient)、本地/局域网自动发现与离线Zero-PII演示模式，通过flutter analyze零告警、flutter test全绿及Dart<->Python实时SSE跨运行时握手验真 | **73/73 (100.0%)** |
+| `v2.8.0` | `2026-12-28` | `e2cae3a` | 【形态B核心界面】(v2.8.0)：Flutter端完整上线三大高管视图——①掌上高管驾驶舱（五大行业KPI磁贴、红黄绿异常预警卡、InteractiveViewer+CustomPainter手势缩放瀑布图与散点图）；②流式AI商业顾问页（语法高亮Python/SQL折叠卡与Critic审计徽章）；③移动端本地FIPS 180-4 SHA-256隐私脱敏向导（与Python哈希逐字节一致并直传FastAPI通过Zero-PII门控） | **75/75 (100.0%)** |
 <!-- SUMMARY_TABLE_END -->
 
 ---
@@ -1532,3 +1533,40 @@ tests/test_v011_multi_industry_and_compliance.py::test_tc_fin_011_corporate_dcf_
 | `SYNTH_CHANNEL_PNL_V12` | 全渠道零售与增长 (What-If 沙盘推演与指标语义层) | **Class-S (Programmatic Synthetic Data)**：10个全渠道（含2个刻意设定的亏损低效尾渠道）×12个月度经营损益台账，用于验证多轮What-If推演、价格弹性联动与YAML指标语义层 | `120行×11列` (2026-01 ~ 2026-12, 13188B) | `generate_channel_pnl_benchmark(seed=42) 程序化合成，无真实隐私字段` | ✅ PASS |
 | `SYNTH_STORE_RADAR_V15` | 连锁新零售门店巡检 (Plotly 可视化与双引擎异常雷达) | **Class-S (Programmatic Synthetic Data)**：180家连锁门店月度经营KPI快照（含3家单维3-Sigma极端异常店与3家多维结构性亏损异常店），用于验证10类Plotly图表与双引擎异常雷达 | `180行×10列` (2026-12 月度门店快照, 17322B) | `generate_store_anomaly_radar_benchmark(seed=42) 程序化合成，无真实隐私字段` | ✅ PASS |
 <!-- VERSION_END: v2.6.0 -->
+
+---
+
+<!-- VERSION_START: v2.8.0 -->
+## 版本快照：v2.8.0
+
+- **记录时间**：`2026-12-28 12:54:05 +0800`
+- **GitHub 仓库与 Tag**：[https://github.com/xumy55235-boop/business-analysis-agent/tree/v2.8.0](https://github.com/xumy55235-boop/business-analysis-agent/tree/v2.8.0) (Commit: `e2cae3a`)
+- **本版核心演进摘要**：【形态B核心界面】(v2.8.0)：Flutter端完整上线三大高管视图——①掌上高管驾驶舱（五大行业KPI磁贴、红黄绿异常预警卡、InteractiveViewer+CustomPainter手势缩放瀑布图与散点图）；②流式AI商业顾问页（语法高亮Python/SQL折叠卡与Critic审计徽章）；③移动端本地FIPS 180-4 SHA-256隐私脱敏向导（与Python哈希逐字节一致并直传FastAPI通过Zero-PII门控）
+- **本版严格双文件交付清单（位于 `iterations/v2.8.0/`）**：
+  1. **源代码 + 提示词合一可直跑单文件（`.py`）**：`iterations/v2.8.0/source_and_prompts_v2.8.0.py` (SHA256: `c1522d1dcb326617`，与仓库 `src/` 及 `prompts/` 100% 同步一致，已移出仓库隔离直跑验证通过)
+  2. **测试用例 + 测试记录 + 数据合规审计（Word `.docx`）**：`iterations/v2.8.0/test_cases_and_records_v2.8.0.docx` (SHA256: `e600441afacf1674`，测试通过率 **75/75 = 100.0%**)
+- **同步工作流文件位置**：
+  - 仓库内：`workflows/business_analysis_workflow.yaml` 及 `workflows/run_iteration_pipeline.ps1`
+  - `Gemini` 文件夹独立文件：`商业分析智能体_工作流文件.yaml`
+
+### `v2.8.0` 数据来源、规模、获取方式与隐私脱敏台账摘要
+
+| 数据集标识 | 覆盖行业场景 | 数据来源类别与说明 | 数据规模 | 获取方式 | PII 隐私扫描 |
+| :--- | :--- | :--- | :--- | :--- | :---: |
+| `SYNTH_RETAIL_STORES_V1` | 连锁新零售与现制饮品 (Chain Retail & F&B) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：基于公开连锁饮品行业店龄与单店杯量分布生成的 60 家虚拟门店经营台账（零真实门店或个人数据） | `60行×7列` (2025-Q3 vs 2026-Q3 (12-Month YoY Window), 4311B) | `ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_ECOM_CHANNELS_V1` | 平台电商与全渠道增长 (E-Commerce & Omnichannel Growth) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：涵盖短视频直播、搜索SEM、私域小程序等 6 大渠道的曝光、点击、毛GMV、退货率与投放花费汇总表（零用户明细） | `6行×8列` (2026-11 Single Month Campaign Summary, 597B) | `ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_SAAS_ACCOUNTS_V1` | 互联网与 SaaS 订阅经济 (SaaS & Subscription) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：80 个纯虚拟企业订阅编号（ENT-HASH-XXXX）的期初 MRR、增购与流失仿真队列（零真实企业或联系人信息） | `80行×5列` (2026-Q3 Subscription Cohort, 4988B) | `ba_agent.domain.multi_industry.generate_all_synthetic_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_DIRTY_ORDERS_V2` | 全渠道连锁零售与电商订单流水 (Omnichannel Retail & Order Hygiene) | **Class-S: Programmatic Synthetic Simulation (seed=42, Salted SHA-256 IDs)**：含预置重复主键(35条)、缺失/非法日期(12条)、异常负金额/负数量废单(18条)及大额团单离群值(10条)的1,200行脏数据基准集 | `1200行×9列` (2026-07-01 to 2026-09-30 (2026-Q3 Daily Orders), 222476B) | `ba_agent.eda.data_hygiene.generate_dirty_omniretail_benchmark(seed=42)` | ✅ PASS |
+| `SYNTH_CUSTOMER_LIFECYCLE_V3` | 全行业高频会员生命周期与私域复购 (Customer Lifecycle, Cohort & RFM) | **Class-S: Programmatic Synthetic Simulation (seed=42, Salted SHA-256 IDs)**：覆盖600名脱敏会员、6个获客月度同期群(2026-04至2026-09)及5类典型用户画像的多期消费复购仿真流水（0真实隐私数据） | `2907行×7列` (2026-04-01 to 2026-09-28 (6-Month Multi-Cohort Window), 478034B) | `ba_agent.analytics.customer_lifecycle.generate_customer_lifecycle_benchmark(seed=42)` | ✅ PASS |
+| `SYNTH_AB_COUPON_EXP_V4` | 全渠道营销因果实验 (Marketing A/B Test — Skewed Spend & Conversion) | **Class-S: Programmatic Synthetic Simulation (seed=42, Salted SHA-256 IDs)**：1,600名脱敏用户的下午茶定向搭售券A/B实验数据（对照组/实验组各800人，含右偏客单价与转化标记，0隐私数据） | `1600行×4列` (2026-10-01 to 2026-10-14 (14-Day Randomized Experiment), 166532B) | `ba_agent.analytics.causal_inference.generate_causal_ab_and_did_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_STORE_DID_PANEL_V4` | 连锁零售加密开店分流双重差分评估 (Store Cannibalization DID Panel) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：120家存量老店(40家500m内新开加密姐妹店暴露组 vs 80家未受影响对照组)前后两期240行面板数据，内置+6%季节旺季混杂与-14%真实分流效应 | `240行×5列` (2026-Q2 (Pre) vs 2026-Q3 (Post) Balanced Store Panel, 12372B) | `ba_agent.analytics.causal_inference.generate_causal_ab_and_did_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_DAILY_DEMAND_V5` | 零售门店日度销量多因子预测 (Daily Store Demand Time-Series & Weather/Promo) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：180天门店日度杯量与星期效应、节假日、气温、降雨量及促销折扣多因子仿真序列（0个人数据） | `180行×9列` (2026-04-01 to 2026-09-27 (180-Day Daily Series), 14172B) | `ba_agent.analytics.forecasting_ml.generate_forecasting_and_churn_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_CHURN_FEATURES_V5` | 全行业会员30天流失预警与SHAP归因 (Customer Churn Prediction & SHAP) | **Class-S: Programmatic Synthetic Simulation (seed=42, Salted SHA-256 IDs)**：800名加盐SHA-256脱敏会员的近90天频次、距今未购天数、补贴依赖度、客诉次数与30天流失标签（0隐私数据） | `800行×7列` (2026-Q3 90-Day Behavioral Snapshot, 96132B) | `ba_agent.analytics.forecasting_ml.generate_forecasting_and_churn_benchmarks(seed=42)` | ✅ PASS |
+| `SYNTH_ANOMALY_CUBE_V6` | 全行业多维经营异动根因自动下钻 (Multi-Dimensional Adtributor Cube) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：192个多维切片(4大区×3渠道×4品类×4城市线级)的预期与实际营收立方体，预置华东×外卖渠道-58%断崖式异动（0隐私数据） | `192行×6列` (2026-W42 Expected vs Actual Multi-Dim Cube, 15508B) | `ba_agent.analytics.finance_risk_rootcause.generate_root_cause_anomaly_benchmark(seed=42)` | ✅ PASS |
+| `SYNTH_PEER_FILINGS_V8` | 现制饮品与连锁零售同行财报对标 (Synthetic Peer Filings Benchmark) | **Class-S: Illustrative Synthetic Peer Snapshot (Offline Reproducible)**：5家典型现制饮品连锁企业原型(数字化平价咖啡/精品第三空间/下沉平价茶饮/国风鲜奶茶/低价挑战者)的门店数、营收、毛利率、单店利润率与ROE对标表（0隐私数据） | `5行×8列` (FY2026 Illustrative Annual Benchmark, 624B) | `ba_agent.intel.market_rag.generate_market_intel_benchmarks()` | ✅ PASS |
+| `SYNTH_DIM_STORES_V10` | 多表星型模型维度表：门店档案 (Star Schema Dimension) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：15家虚拟门店的城市线级、店型(快取/旗舰/联营)与月租金维度表（主键 store_id，0隐私） | `15行×4列` (2026-10 Static Dimension Snapshot, 907B) | `ba_agent.graphs.langgraph_orchestrator.generate_multitable_retail_schema(seed=42)` | ✅ PASS |
+| `SYNTH_DIM_COUPONS_V10` | 多表星型模型维度表：营销券活动 (Star Schema Dimension) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：4类营销券(无券/9.9周券/下午茶/会员85折)折扣率维度表（主键 coupon_id，0隐私） | `4行×3列` (2026-10 Active Campaigns, 329B) | `ba_agent.graphs.langgraph_orchestrator.generate_multitable_retail_schema(seed=42)` | ✅ PASS |
+| `SYNTH_FACT_ORDERS_V10` | 多表星型模型事实表：订单流水 (Star Schema Fact) | **Class-S: Programmatic Synthetic Simulation (seed=42)**：300条含外键 store_id 与 coupon_id 的订单事实表，用于验证自动多表 DuckDB LEFT JOIN 无笛卡尔积膨胀（0隐私） | `300行×7列` (2026-10-01 to 2026-10-28, 28044B) | `ba_agent.graphs.langgraph_orchestrator.generate_multitable_retail_schema(seed=42)` | ✅ PASS |
+| `SYNTH_CHANNEL_PNL_V12` | 全渠道零售与增长 (What-If 沙盘推演与指标语义层) | **Class-S (Programmatic Synthetic Data)**：10个全渠道（含2个刻意设定的亏损低效尾渠道）×12个月度经营损益台账，用于验证多轮What-If推演、价格弹性联动与YAML指标语义层 | `120行×11列` (2026-01 ~ 2026-12, 13188B) | `generate_channel_pnl_benchmark(seed=42) 程序化合成，无真实隐私字段` | ✅ PASS |
+| `SYNTH_STORE_RADAR_V15` | 连锁新零售门店巡检 (Plotly 可视化与双引擎异常雷达) | **Class-S (Programmatic Synthetic Data)**：180家连锁门店月度经营KPI快照（含3家单维3-Sigma极端异常店与3家多维结构性亏损异常店），用于验证10类Plotly图表与双引擎异常雷达 | `180行×10列` (2026-12 月度门店快照, 17322B) | `generate_store_anomaly_radar_benchmark(seed=42) 程序化合成，无真实隐私字段` | ✅ PASS |
+<!-- VERSION_END: v2.8.0 -->
